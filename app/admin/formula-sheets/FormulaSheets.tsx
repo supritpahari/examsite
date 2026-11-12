@@ -525,7 +525,7 @@ export default function FormulaSheetsPage() {
 
   const openAddSheet = (grade?: string) => {
     resetForm();
-    if (grade) setGrade(grade);
+    setGrade(grade || "Class 11 (Physics)");
     setOpen(true);
   };
 
@@ -705,6 +705,11 @@ export default function FormulaSheetsPage() {
           font-weight: 600; cursor: pointer;
         }
         .fs-chip.active { background: var(--color-ink); color: var(--color-paper); border-color: var(--color-ink); }
+        .ad-grade-readonly {
+          background: var(--color-paper-2); border: 1px solid var(--color-rule); border-radius: var(--radius-input);
+          padding: 0.6rem 0.8rem; font-family: var(--font-body); font-size: 0.9rem; color: var(--color-ink);
+          min-height: 2.4rem; display: flex; align-items: center;
+        }
         .ad-add-btn {
           background: var(--color-accent); color: var(--color-on-accent); border: 0; border-radius: var(--radius-pill);
           padding: 0.6rem 1rem; font-family: var(--font-body); font-weight: 700; font-size: 0.85rem; cursor: pointer;
@@ -930,8 +935,8 @@ export default function FormulaSheetsPage() {
                 />
               </div>
               <div className="ad-field" style={{ flex: "0 0 auto", width: 170 }}>
-                <label id="grade-label">Grade</label>
-                <GradeSelect labelledBy="grade-label" value={grade} onChange={setGrade} options={gradeOptions} />
+                <label>Grade</label>
+                <div className="ad-grade-readonly">{grade || "—"}</div>
               </div>
             </div>
             <div className="ad-row">
