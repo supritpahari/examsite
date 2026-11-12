@@ -881,7 +881,7 @@ export default function CoursePage() {
                               setCartToast(b.name);
                             }}
                           >
-                            Buy bundle · ₹{b.price}
+                            Add to Cart · ₹{b.price}
                           </button>
                         )}
                       </div>
