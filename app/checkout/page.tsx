@@ -44,7 +44,8 @@ export default function CheckoutPage() {
   }, []);
 
   const subtotal = items.reduce((sum, i) => sum + (i.amount || 0), 0);
-  const total = Math.max(0, subtotal - couponDiscount);
+  const handlingCharge = subtotal > 0 && subtotal < 200 ? 30 : 0;
+  const total = Math.max(0, subtotal - couponDiscount + handlingCharge);
 
   const loadRazorpay = (): Promise<void> => {
     if (razorpayRef.current) return Promise.resolve();
@@ -294,6 +295,12 @@ export default function CheckoutPage() {
             <div className="co-summary-row discount">
               <span>Discount</span>
               <span>−₹{couponDiscount}</span>
+            </div>
+          )}
+          {handlingCharge > 0 && (
+            <div className="co-summary-row">
+              <span>Handling charge (orders under ₹200)</span>
+              <span>₹{handlingCharge}</span>
             </div>
           )}
           <div className="co-summary-row total">

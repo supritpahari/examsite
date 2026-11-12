@@ -262,7 +262,6 @@ function ExamContent() {
         }
         setOrdered(ord);
         setExam(found);
-        console.log("[exam] loaded", { id: found.id, price: found.price, paid: "pending" });
         if (found.price > 0) {
           try {
             const isPaid = await hasPaidExam(found.id, uid);
@@ -641,12 +640,6 @@ function ExamContent() {
               Return home
             </Link>
           </div>
-        </div>
-      )}
-
-      {!loading && !error && exam && stage === "lobby" && (
-        <div style={{ textAlign: "center", padding: "0.5rem", fontFamily: "monospace", fontSize: "0.75rem", color: "#888" }}>
-          debug: price={String(exam.price)} paid={String(paid)}
         </div>
       )}
 

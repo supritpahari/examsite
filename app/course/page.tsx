@@ -275,6 +275,16 @@ export default function CoursePage() {
     bucketCounts[key] += g.topics.length;
   }
 
+  const allTopics: BucketedTopic[] = grades.flatMap((g) =>
+    (g.topics ?? []).map((t) => ({ ...t, gradeName: g.name }))
+  );
+
+  // Check purchased status for every topic once grades load.
+  useEffect(() => {
+    allTopics.forEach((t) => checkPurchased(t.id));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [grades]);
+
   const selectBucket = (key: BucketKey) => {
     setBucket(key);
     setBucketName(BUCKETS.find((b) => b.key === key)?.title ?? "");
@@ -578,6 +588,27 @@ export default function CoursePage() {
         /* ---------- Footer ---------- */
         .co-foot { max-width: var(--page-max); margin-inline: auto; padding: var(--space-md) var(--page-gutter) var(--space-lg); border-top: 1px solid var(--color-rule); display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-md); flex-wrap: wrap; font-family: var(--font-mono); font-size: 0.62rem; font-weight: 500; letter-spacing: 0.18em; text-transform: uppercase; color: var(--color-muted); }
 
+        /* ---------- Marketplace ---------- */
+        .co-market { max-width: var(--page-max); margin-inline: auto; padding: var(--space-lg) var(--page-gutter) var(--space-xl); }
+        .co-market-head { margin-bottom: var(--space-md); }
+        .co-product-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.85rem; }
+        .co-product-card {
+          background: var(--color-paper); border: 1px solid var(--color-rule); border-radius: var(--radius-card);
+          box-shadow: var(--shadow-card); padding: var(--space-lg); display: flex; flex-direction: column; gap: 0.6rem;
+        }
+        .co-product-body { flex: 1; display: flex; flex-direction: column; gap: 0.35rem; }
+        .co-product-title { font-family: var(--font-display); font-weight: 700; font-size: 1.05rem; letter-spacing: -0.02em; margin: 0; }
+        .co-product-meta { display: flex; align-items: baseline; justify-content: space-between; gap: 0.5rem; }
+        .co-product-grade { font-family: var(--font-mono); font-size: 0.6rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--color-muted); }
+        .co-product-price { font-family: var(--font-display); font-weight: 700; font-size: 1.15rem; color: var(--color-ink); }
+        .co-product-actions { margin-top: auto; }
+        .co-product-buy {
+          background: var(--color-accent); color: var(--color-on-accent); border: 0; border-radius: var(--radius-pill);
+          padding: 0.6rem 1.1rem; font-family: var(--font-body); font-weight: 700; font-size: 0.85rem; cursor: pointer; width: 100%;
+        }
+        .co-product-buy:hover { background: var(--color-accent-deep); }
+        .co-product-owned { display: block; text-align: center; font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--color-success); padding: 0.6rem; }
+
         /* ---------- Bundles section ---------- */
         .co-bundles { max-width: var(--page-max); margin-inline: auto; padding: var(--space-lg) var(--page-gutter) var(--space-xl); }
         .co-bundles-head { margin-bottom: var(--space-md); }
@@ -639,6 +670,7 @@ export default function CoursePage() {
         @media (max-width: 760px) {
           .co-grades { grid-template-columns: minmax(0, 1fr); }
           .co-bundle-grid { grid-template-columns: minmax(0, 1fr); }
+          .co-product-grid { grid-template-columns: minmax(0, 1fr); }
           .co-trust { grid-template-columns: minmax(0, 1fr); gap: 0.9rem; }
           .co-trust-item + .co-trust-item { border-left: 0; padding-left: 0; border-top: 1px dashed var(--color-rule-2); padding-top: 0.9rem; }
           .co-h1 { font-size: clamp(2.2rem, 10vw, 3rem); }
@@ -715,29 +747,65 @@ export default function CoursePage() {
             </div>
           </section>
 
-          {/* Grade cards */}
-          <section className="co-grades" aria-label="Choose a grade">
-            {BUCKETS.map((b) => (
-              <button key={b.key} className="co-grade" onClick={() => selectBucket(b.key)}>
-                <span className="co-grade-icon" aria-hidden="true">
-                  <GradeIcon name={b.icon} />
-                </span>
-                <span className="co-grade-body">
-                  <span className="co-grade-name">{b.title}</span>
-                  <span className="co-grade-sub">{b.sub}</span>
-                  <span className="co-grade-count">
-                    {bucketCounts[b.key] === 0
-                      ? "No sheets yet"
-                      : `${bucketCounts[b.key]} formula sheet${bucketCounts[b.key] === 1 ? "" : "s"}`}
-                  </span>
-                </span>
-                <span className="co-grade-arrow" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M5 12h14" /><path d="M13 6l6 6-6 6" />
-                  </svg>
-                </span>
-              </button>
-            ))}
+          {/* Marketplace — formula sheets */}
+          <section className="co-market" aria-label="Formula sheets">
+            <div className="co-market-head">
+              <h2 className="co-section-title">Formula Sheets</h2>
+              <p className="co-section-sub">Chapter-wise PDF downloads. Add what you need to the cart.</p>
+            </div>
+            {allTopics.length === 0 ? (
+              <div className="co-empty">
+                No formula sheets uploaded yet. Check back soon.
+              </div>
+            ) : (
+              <div className="co-product-grid">
+                {allTopics.map((t) => {
+                  const already = purchased[t.id];
+                  return (
+                    <article className="co-product-card" key={t.id}>
+                      <div className="co-product-body">
+                        <h3 className="co-product-title">{t.name}</h3>
+                        <div className="co-product-meta">
+                          <span className="co-product-grade">{t.gradeName}</span>
+                          <span className="co-product-price tnum">
+                            {already ? "Purchased ✓" : `₹${t.price}`}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="co-product-actions">
+                        {already ? (
+                          <span className="co-product-owned">Already owned</span>
+                        ) : (
+                          <button
+                            type="button"
+                            className="co-product-buy"
+                            onClick={() => {
+                              if (auth !== "in") {
+                                setPayError("Please sign in with your mobile number before buying.");
+                                setAuthDialogOpen(true);
+                                return;
+                              }
+                              const cartItem: CartItem = {
+                                topicId: t.id,
+                                topicName: t.name,
+                                gradeId: t.gradeName,
+                                gradeName: t.gradeName,
+                                amount: t.price,
+                              };
+                              addToCart(cartItem);
+                              setCartCount(getCartCount());
+                              setCartToast(t.name);
+                            }}
+                          >
+                            Add to cart
+                          </button>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
           </section>
 
           {/* Bundles section */}
