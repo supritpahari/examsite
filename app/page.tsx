@@ -457,6 +457,7 @@ export default function Home() {
             <a href="/admin">Admin</a>
             <a href="/privacy-policy">Privacy</a>
             <a href="/terms-of-service">Terms</a>
+            <a href="/refund-policy">Refund</a>
             <a
               href="#"
               onClick={(e) => {
