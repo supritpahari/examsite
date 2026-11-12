@@ -104,6 +104,11 @@ export default function CartPage() {
         .co-coupon-msg.err { color: var(--color-danger); }
         .co-empty a { color: var(--color-accent-2-deep); font-weight: 600; }
         .co-actions { display: flex; gap: 0.75rem; justify-content: flex-end; }
+        .co-cart-grid { display: grid; grid-template-columns: 2fr 1fr; gap: 1.25rem; align-items: start; }
+        .co-cart-side { display: flex; flex-direction: column; gap: 1rem; }
+        @media (max-width: 760px) {
+          .co-cart-grid { grid-template-columns: 1fr; }
+        }
         @media (max-width: 760px) {
           .co-coupon { flex-direction: column; }
           .co-coupon input { width: 100%; }
@@ -134,71 +139,75 @@ export default function CartPage() {
           </div>
         ) : (
           <>
-            <section className="co-card" aria-label="Cart items">
-              <div className="co-card-head">
-                <h2 className="co-card-title">Items</h2>
-                <span className="co-card-hint">{items.length} sheet{items.length !== 1 ? "s" : ""}</span>
-              </div>
-              {items.map((item) => (
-                <div className="co-row" key={`${item.gradeId}-${item.topicId}`}>
-                  <div className="co-row-main">
-                    <div className="co-row-title">{item.topicName}</div>
-                    <div className="co-row-sub">{item.gradeName}</div>
+            <div className="co-cart-grid">
+              <section className="co-card co-cart-items" aria-label="Cart items">
+                <div className="co-card-head">
+                  <h2 className="co-card-title">Items</h2>
+                  <span className="co-card-hint">{items.length} sheet{items.length !== 1 ? "s" : ""}</span>
+                </div>
+                {items.map((item) => (
+                  <div className="co-row" key={`${item.gradeId}-${item.topicId}`}>
+                    <div className="co-row-main">
+                      <div className="co-row-title">{item.topicName}</div>
+                      <div className="co-row-sub">{item.gradeName}</div>
+                    </div>
+                    <div>
+                      <span className="co-row-sub">₹{item.amount}</span>
+                    </div>
+                    <div className="co-row-action">
+                      <button
+                        className="btn btn--soft"
+                        onClick={() => removeItem(item.topicId, item.gradeId)}
+                        style={{ padding: "0.4rem 0.7rem", fontSize: "0.78rem" }}
+                      >
+                        Remove
+                      </button>
+                    </div>
                   </div>
-                  <div>
-                    <span className="co-row-sub">₹{item.amount}</span>
+                ))}
+              </section>
+
+              <div className="co-cart-side">
+                <section className="co-summary">
+                  <div className="co-summary-row">
+                    <span>Subtotal</span>
+                    <span>₹{subtotal}</span>
                   </div>
-                  <div className="co-row-action">
+                  {couponDiscount > 0 && (
+                    <div className="co-summary-row discount">
+                      <span>Discount</span>
+                      <span>−₹{couponDiscount}</span>
+                    </div>
+                  )}
+                  <div className="co-summary-row total">
+                    <span>Total</span>
+                    <span>₹{total}</span>
+                  </div>
+                </section>
+
+                <div className="co-actions">
+                  <button
+                    className="btn btn--soft"
+                    onClick={clearAll}
+                    style={{ padding: "0.7rem 1rem", fontSize: "0.88rem" }}
+                  >
+                    Clear cart
+                  </button>
+                  <Link href="/checkout">
                     <button
-                      className="btn btn--soft"
-                      onClick={() => removeItem(item.topicId, item.gradeId)}
-                      style={{ padding: "0.4rem 0.7rem", fontSize: "0.78rem" }}
+                      className="btn"
+                      onClick={() => {
+                        if (total <= 0) {
+                          setCouponMessage("Cart total must be greater than ₹0.");
+                          return;
+                        }
+                      }}
                     >
-                      Remove
+                      Checkout — ₹{total}
                     </button>
-                  </div>
+                  </Link>
                 </div>
-              ))}
-            </section>
-
-            <section className="co-summary">
-              <div className="co-summary-row">
-                <span>Subtotal</span>
-                <span>₹{subtotal}</span>
               </div>
-              {couponDiscount > 0 && (
-                <div className="co-summary-row discount">
-                  <span>Discount</span>
-                  <span>−₹{couponDiscount}</span>
-                </div>
-              )}
-              <div className="co-summary-row total">
-                <span>Total</span>
-                <span>₹{total}</span>
-              </div>
-            </section>
-
-            <div className="co-actions">
-              <button
-                className="btn btn--soft"
-                onClick={clearAll}
-                style={{ padding: "0.7rem 1rem", fontSize: "0.88rem" }}
-              >
-                Clear cart
-              </button>
-              <Link href="/checkout">
-                <button
-                  className="btn"
-                  onClick={() => {
-                    if (total <= 0) {
-                      setCouponMessage("Cart total must be greater than ₹0.");
-                      return;
-                    }
-                  }}
-                >
-                  Checkout — ₹{total}
-                </button>
-              </Link>
             </div>
           </>
         )}
