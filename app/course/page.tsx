@@ -86,6 +86,22 @@ export default function CoursePage() {
   const [bundles, setBundles] = useState<Bundle[]>([]);
   const [allSheets, setAllSheets] = useState<any[]>([]);
   const [expandedBundles, setExpandedBundles] = useState<Set<string>>(new Set());
+  const [justAdded, setJustAdded] = useState<Set<string>>(new Set());
+
+  const markAdded = (key: string) => {
+    setJustAdded((prev) => {
+      const next = new Set(prev);
+      next.add(key);
+      return next;
+    });
+    setTimeout(() => {
+      setJustAdded((prev) => {
+        const next = new Set(prev);
+        next.delete(key);
+        return next;
+      });
+    }, 1500);
+  };
 
   // Map formula sheet doc id -> topic slug (mirrors fetchCourseGradesFromApi slugify)
   const sheetToTopic = useMemo(() => {
@@ -607,6 +623,19 @@ export default function CoursePage() {
           padding: 0.6rem 1.1rem; font-family: var(--font-body); font-weight: 700; font-size: 0.85rem; cursor: pointer; width: 100%;
         }
         .co-product-buy:hover { background: var(--color-accent-deep); }
+        .co-product-buy.added, .co-bundle-buy.added {
+          background: var(--color-success);
+          color: var(--color-on-accent);
+        }
+        .co-tick {
+          display: inline-block;
+          animation: co-tick-bounce 0.45s var(--ease-out);
+        }
+        @keyframes co-tick-bounce {
+          0% { transform: scale(0.2) rotate(-20deg); opacity: 0; }
+          60% { transform: scale(1.25) rotate(8deg); opacity: 1; }
+          100% { transform: scale(1) rotate(0deg); opacity: 1; }
+        }
         .co-product-owned { display: block; text-align: center; font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--color-success); padding: 0.6rem; }
 
         /* ---------- Bundles section ---------- */
@@ -764,6 +793,7 @@ export default function CoursePage() {
                   <div className="co-product-grid">
                     {topics.map((t) => {
                       const already = purchased[t.id];
+                      const isAdded = justAdded.has(t.id);
                       return (
                         <article className="co-product-card" key={t.id}>
                           <div className="co-product-body">
@@ -781,7 +811,7 @@ export default function CoursePage() {
                             ) : (
                               <button
                                 type="button"
-                                className="co-product-buy"
+                                className={`co-product-buy${isAdded ? " added" : ""}`}
                                 onClick={() => {
                                   if (auth !== "in") {
                                     setPayError("Please sign in with your mobile number before buying.");
@@ -798,9 +828,19 @@ export default function CoursePage() {
                                   addToCart(cartItem);
                                   setCartCount(getCartCount());
                                   setCartToast(t.name);
+                                  markAdded(t.id);
                                 }}
                               >
-                                Add to cart
+                                {isAdded ? (
+                                  <>
+                                    <svg className="co-tick" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                      <path d="M4 12.5l5 5L20 6.5" />
+                                    </svg>
+                                    Added
+                                  </>
+                                ) : (
+                                  "Add to cart"
+                                )}
                               </button>
                             )}
                           </div>
@@ -830,6 +870,7 @@ export default function CoursePage() {
                     return sh?.title || sh?.chapter || "Sheet";
                   });
                   const alreadyPurchased = purchased[`bundle:${b.id}`];
+                  const isAdded = justAdded.has(`bundle:${b.id}`);
                   return (
                     <article className="co-bundle-card" key={b.id}>
                       <div className="co-bundle-main">
@@ -868,7 +909,7 @@ export default function CoursePage() {
                         ) : (
                           <button
                             type="button"
-                            className="co-bundle-buy"
+                            className={`co-bundle-buy${isAdded ? " added" : ""}`}
                             onClick={() => {
                               addToCart({
                                 topicId: `bundle:${b.id}`,
@@ -879,9 +920,19 @@ export default function CoursePage() {
                               });
                               setCartCount(getCartCount());
                               setCartToast(b.name);
+                              markAdded(`bundle:${b.id}`);
                             }}
                           >
-                            Add to Cart · ₹{b.price}
+                            {isAdded ? (
+                              <>
+                                <svg className="co-tick" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                  <path d="M4 12.5l5 5L20 6.5" />
+                                </svg>
+                                Added
+                              </>
+                            ) : (
+                              <>Add to Cart · ₹{b.price}</>
+                            )}
                           </button>
                         )}
                       </div>
