@@ -51,20 +51,6 @@ const BUCKETS: Array<{
     icon: "cap",
     matches: (g) => /^class\s*12/i.test(g.trim()),
   },
-  {
-    key: "jee",
-    title: "JEE",
-    sub: "Mains & Advanced",
-    icon: "doc",
-    matches: (g) => /^jee\b/i.test(g.trim()),
-  },
-  {
-    key: "other",
-    title: "Other Exams",
-    sub: "NEET & Boards",
-    icon: "flame",
-    matches: () => true, // everything not claimed above lands here
-  },
 ];
 
 function bucketKeyFor(gradeName: string): BucketKey {
