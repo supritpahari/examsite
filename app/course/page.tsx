@@ -747,66 +747,71 @@ export default function CoursePage() {
             </div>
           </section>
 
-          {/* Marketplace — formula sheets */}
-          <section className="co-market" aria-label="Formula sheets">
-            <div className="co-market-head">
-              <h2 className="co-section-title">Formula Sheets</h2>
-              <p className="co-section-sub">Chapter-wise PDF downloads. Add what you need to the cart.</p>
-            </div>
-            {allTopics.length === 0 ? (
-              <div className="co-empty">
-                No formula sheets uploaded yet. Check back soon.
-              </div>
-            ) : (
-              <div className="co-product-grid">
-                {allTopics.map((t) => {
-                  const already = purchased[t.id];
-                  return (
-                    <article className="co-product-card" key={t.id}>
-                      <div className="co-product-body">
-                        <h3 className="co-product-title">{t.name}</h3>
-                        <div className="co-product-meta">
-                          <span className="co-product-grade">{t.gradeName}</span>
-                          <span className="co-product-price tnum">
-                            {already ? "Purchased ✓" : `₹${t.price}`}
-                          </span>
-                        </div>
-                      </div>
-                      <div className="co-product-actions">
-                        {already ? (
-                          <span className="co-product-owned">Already owned</span>
-                        ) : (
-                          <button
-                            type="button"
-                            className="co-product-buy"
-                            onClick={() => {
-                              if (auth !== "in") {
-                                setPayError("Please sign in with your mobile number before buying.");
-                                setAuthDialogOpen(true);
-                                return;
-                              }
-                              const cartItem: CartItem = {
-                                topicId: t.id,
-                                topicName: t.name,
-                                gradeId: t.gradeName,
-                                gradeName: t.gradeName,
-                                amount: t.price,
-                              };
-                              addToCart(cartItem);
-                              setCartCount(getCartCount());
-                              setCartToast(t.name);
-                            }}
-                          >
-                            Add to cart
-                          </button>
-                        )}
-                      </div>
-                    </article>
-                  );
-                })}
-              </div>
-            )}
-          </section>
+          {[
+            { title: "Class 11 Formulae", filter: (g: string) => /^class\\s*11/i.test(g.trim()) },
+            { title: "Class 12 Formulae", filter: (g: string) => /^class\\s*12/i.test(g.trim()) },
+          ].map((section) => {
+            const topics = allTopics.filter((t) => section.filter(t.gradeName));
+            return (
+              <section className="co-market" aria-label={section.title} key={section.title}>
+                <div className="co-market-head">
+                  <h2 className="co-section-title">{section.title}</h2>
+                  <p className="co-section-sub">Chapter-wise PDF downloads. Add what you need to the cart.</p>
+                </div>
+                {topics.length === 0 ? (
+                  <div className="co-empty">No formula sheets uploaded yet. Check back soon.</div>
+                ) : (
+                  <div className="co-product-grid">
+                    {topics.map((t) => {
+                      const already = purchased[t.id];
+                      return (
+                        <article className="co-product-card" key={t.id}>
+                          <div className="co-product-body">
+                            <h3 className="co-product-title">{t.name}</h3>
+                            <div className="co-product-meta">
+                              <span className="co-product-grade">{t.gradeName}</span>
+                              <span className="co-product-price tnum">
+                                {already ? "Purchased ✓" : `₹${t.price}`}
+                              </span>
+                            </div>
+                          </div>
+                          <div className="co-product-actions">
+                            {already ? (
+                              <span className="co-product-owned">Already owned</span>
+                            ) : (
+                              <button
+                                type="button"
+                                className="co-product-buy"
+                                onClick={() => {
+                                  if (auth !== "in") {
+                                    setPayError("Please sign in with your mobile number before buying.");
+                                    setAuthDialogOpen(true);
+                                    return;
+                                  }
+                                  const cartItem: CartItem = {
+                                    topicId: t.id,
+                                    topicName: t.name,
+                                    gradeId: t.gradeName,
+                                    gradeName: t.gradeName,
+                                    amount: t.price,
+                                  };
+                                  addToCart(cartItem);
+                                  setCartCount(getCartCount());
+                                  setCartToast(t.name);
+                                }}
+                              >
+                                Add to cart
+                              </button>
+                            )}
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            );
+          })}
 
           {/* Bundles section */}
           {bundles.length > 0 && (
