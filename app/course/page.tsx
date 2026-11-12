@@ -1,15 +1,17 @@
 /* Hallmark · genre: playful · theme: Hum · macrostructure: Workbench · design-system: design.md · designed-as-app */
 "use client";
 
-import { useEffect, useRef, useState, useCallback } from "react";
+import { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AdSlot } from "./AdSlot";
 import {
   fetchCourseGradesFromApi,
+  fetchAllFormulaSheets,
   type CourseGrade,
   type CourseTopic,
 } from "@/lib/courses";
+import { fetchBundles, type Bundle } from "@/lib/bundles";
 import { getAuthInstance, onAuthState } from "@/lib/firebase/client";
 import { getIdToken, type User } from "firebase/auth";
 import FormulaMarks from "../_components/FormulaMarks";
@@ -91,6 +93,77 @@ export default function CoursePage() {
   const [cartCount, setCartCount] = useState(0);
   const [cartToast, setCartToast] = useState<string | null>(null);
   const [toastTimer, setToastTimer] = useState<ReturnType<typeof setTimeout> | null>(null);
+  const [page, setPage] = useState(1);
+  const [hasMore, setHasMore] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const sentinelRef = useRef<HTMLDivElement>(null);
+  const [bundles, setBundles] = useState<Bundle[]>([]);
+  const [allSheets, setAllSheets] = useState<any[]>([]);
+  const [expandedBundles, setExpandedBundles] = useState<Set<string>>(new Set());
+
+  // Map formula sheet doc id -> topic slug (mirrors fetchCourseGradesFromApi slugify)
+  const sheetToTopic = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const s of allSheets) {
+      const slug = String(s.chapter || s.title || s.id)
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/(^-|-$)/g, "")
+        .slice(0, 60);
+      map.set(s.id, slug);
+    }
+    return map;
+  }, [allSheets]);
+
+  // When a bundle is purchased, mark all its sheets as purchased too.
+  useEffect(() => {
+    setPurchased((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const b of bundles) {
+        if (prev[`bundle:${b.id}`]) {
+          for (const sid of b.sheetIds) {
+            const slug = sheetToTopic.get(sid);
+            if (slug && !next[slug]) {
+              next[slug] = true;
+              changed = true;
+            }
+          }
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [bundles, allSheets, purchased]);
+
+  useEffect(() => {
+    if (bundles.length === 0) return;
+    const auth = getAuthInstance();
+    if (!auth.currentUser) return;
+    let active = true;
+    (async () => {
+      try {
+        const token = await getIdToken(auth.currentUser as any);
+        for (const b of bundles) {
+          const res = await fetch(
+            `/api/course/purchase/check?topicId=${encodeURIComponent("bundle:" + b.id)}`,
+            { headers: { Authorization: `Bearer ${token}` } }
+          );
+          if (!active) return;
+          if (res.ok) {
+            const data = (await res.json()) as { purchased: boolean };
+            if (data.purchased) {
+              setPurchased((prev) => ({ ...prev, [`bundle:${b.id}`]: true }));
+            }
+          }
+        }
+      } catch {
+        /* ignore */
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [bundles]);
 
   useEffect(() => {
     setCartCount(getCartCount());
@@ -133,9 +206,12 @@ export default function CoursePage() {
 
   useEffect(() => {
     let mounted = true;
-    fetchCourseGradesFromApi()
-      .then((g) => {
-        if (mounted) setGrades(g);
+    fetchCourseGradesFromApi(page, 5)
+      .then((result) => {
+        if (mounted) {
+          setGrades(result.grades);
+          setHasMore(result.hasMore);
+        }
       })
       .catch(() => {
         if (mounted) setGrades([]);
@@ -144,6 +220,52 @@ export default function CoursePage() {
       mounted = false;
     };
   }, []);
+
+  useEffect(() => {
+    let mounted = true;
+    fetchBundles()
+      .then((b) => {
+        if (mounted) setBundles(b);
+      })
+      .catch(() => {
+        if (mounted) setBundles([]);
+      });
+    fetchAllFormulaSheets()
+      .then((s) => {
+        if (mounted) setAllSheets(s);
+      })
+      .catch(() => {
+        if (mounted) setAllSheets([]);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!hasMore || loadingMore) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          setPage((p) => p + 1);
+          setLoadingMore(true);
+          fetchCourseGradesFromApi(page + 1, 5)
+            .then((result) => {
+              setGrades((prev) => [...prev, ...result.grades]);
+              setHasMore(result.hasMore);
+              setLoadingMore(false);
+            })
+            .catch(() => {
+              setLoadingMore(false);
+            });
+        }
+      },
+      { threshold: 0.1 }
+    );
+    const el = sentinelRef.current;
+    if (el) observer.observe(el);
+    return () => observer.disconnect();
+  }, [page, hasMore, loadingMore]);
 
   /** Bucket every sheet we can find into one of the four cards, with honest counts. */
   const bucketTopics = useCallback(
@@ -470,6 +592,32 @@ export default function CoursePage() {
         /* ---------- Footer ---------- */
         .co-foot { max-width: var(--page-max); margin-inline: auto; padding: var(--space-md) var(--page-gutter) var(--space-lg); border-top: 1px solid var(--color-rule); display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-md); flex-wrap: wrap; font-family: var(--font-mono); font-size: 0.62rem; font-weight: 500; letter-spacing: 0.18em; text-transform: uppercase; color: var(--color-muted); }
 
+        /* ---------- Bundles section ---------- */
+        .co-bundles { max-width: var(--page-max); margin-inline: auto; padding: var(--space-lg) var(--page-gutter) var(--space-xl); }
+        .co-bundles-head { margin-bottom: var(--space-md); }
+        .co-section-title { font-family: var(--font-display); font-weight: 700; font-size: 1.5rem; letter-spacing: -0.02em; margin: 0 0 0.25rem; }
+        .co-section-sub { font-family: var(--font-mono); font-size: 0.66rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--color-muted); margin: 0; }
+        .co-bundle-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.85rem; }
+        .co-bundle-card {
+          background: var(--color-paper); border: 1px solid var(--color-rule); border-radius: var(--radius-card);
+          box-shadow: var(--shadow-card); padding: var(--space-lg); display: flex; flex-direction: column; gap: 0.6rem;
+        }
+        .co-bundle-title { font-family: var(--font-display); font-weight: 700; font-size: 1.15rem; letter-spacing: -0.02em; margin: 0; }
+        .co-bundle-meta { display: flex; align-items: baseline; gap: 0.7rem; }
+        .co-bundle-price { font-family: var(--font-display); font-weight: 700; font-size: 1.3rem; color: var(--color-ink); }
+        .co-bundle-count { font-family: var(--font-mono); font-size: 0.62rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--color-muted); }
+        .co-bundle-toggle { align-self: flex-start; background: none; border: 0; color: var(--color-accent-2-deep); font-family: var(--font-mono); font-size: 0.68rem; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; cursor: pointer; padding: 0; }
+        .co-bundle-contents { list-style: none; padding: 0.5rem 0 0; margin: 0; display: flex; flex-direction: column; gap: 0.3rem; border-top: 1px dashed var(--color-rule-2); }
+        .co-bundle-contents li { font-size: 0.85rem; color: var(--color-ink-2); padding-left: 1rem; position: relative; }
+        .co-bundle-contents li::before { content: "•"; position: absolute; left: 0; color: var(--color-accent-2-deep); }
+        .co-bundle-actions { margin-top: auto; }
+        .co-bundle-buy {
+          background: var(--color-accent); color: var(--color-on-accent); border: 0; border-radius: var(--radius-pill);
+          padding: 0.6rem 1.1rem; font-family: var(--font-body); font-weight: 700; font-size: 0.85rem; cursor: pointer; width: 100%;
+        }
+        .co-bundle-buy:hover { background: var(--color-accent-deep); }
+        .co-bundle-owned { display: block; text-align: center; font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--color-success); padding: 0.6rem; }
+
         /* ---------- Cart toast ---------- */
         .co-toast {
           position: fixed;
@@ -504,12 +652,37 @@ export default function CoursePage() {
         }
         @media (max-width: 760px) {
           .co-grades { grid-template-columns: minmax(0, 1fr); }
+          .co-bundle-grid { grid-template-columns: minmax(0, 1fr); }
           .co-trust { grid-template-columns: minmax(0, 1fr); gap: 0.9rem; }
           .co-trust-item + .co-trust-item { border-left: 0; padding-left: 0; border-top: 1px dashed var(--color-rule-2); padding-top: 0.9rem; }
           .co-h1 { font-size: clamp(2.2rem, 10vw, 3rem); }
           .co-sub { font-size: 0.92rem; }
           .co-nav { padding: 0.9rem var(--page-gutter); }
           .co-foot { font-size: 0.56rem; letter-spacing: 0.14em; }
+        }
+        /* ---------- Shimmer skeleton for loading more grade cards ---------- */
+        .co-shimmer {
+          background: linear-gradient(90deg, var(--color-paper-2) 25%, var(--color-paper-3) 50%, var(--color-paper-2) 75%);
+          background-size: 200% 100%;
+          animation: co-shimmer 1.5s infinite;
+        }
+        .co-shimmer-card {
+          background: var(--color-paper);
+          border: 1px solid var(--color-rule);
+          border-radius: var(--radius-card);
+          padding: 0.95rem 0.9rem;
+          display: flex;
+          align-items: center;
+          gap: 0.85rem;
+        }
+        .co-shimmer-icon { width: 44px; height: 44px; border-radius: var(--radius-input); background: var(--color-paper-2); }
+        .co-shimmer-text { flex: 1; min-width: 0; }
+        .co-shimmer-line { height: 0.9rem; background: var(--color-paper-2); border-radius: 4px; margin-top: 0.4rem; }
+        .co-shimmer-line.short { width: 60%; }
+        .co-shimmer-line.long { width: 100%; }
+        @keyframes co-shimmer {
+          0% { background-position: 200% 0; }
+          100% { background-position: -200% 0; }
         }
       `}</style>
 
@@ -580,6 +753,128 @@ export default function CoursePage() {
               </button>
             ))}
           </section>
+
+          {/* Bundles section */}
+          {bundles.length > 0 && (
+            <section className="co-bundles" aria-label="Bundles">
+              <div className="co-bundles-head">
+                <h2 className="co-section-title">Bundles</h2>
+                <p className="co-section-sub">
+                  Package deals — multiple formula sheets at one price.
+                </p>
+              </div>
+              <div className="co-bundle-grid">
+                {bundles.map((b) => {
+                  const expanded = expandedBundles.has(b.id);
+                  const sheetTitles = b.sheetIds.map((sid) => {
+                    const sh = allSheets.find((x) => x.id === sid);
+                    return sh?.title || sh?.chapter || "Sheet";
+                  });
+                  const alreadyPurchased = purchased[`bundle:${b.id}`];
+                  return (
+                    <article className="co-bundle-card" key={b.id}>
+                      <div className="co-bundle-main">
+                        <h3 className="co-bundle-title">{b.name}</h3>
+                        <div className="co-bundle-meta">
+                          <span className="co-bundle-price tnum">₹{b.price}</span>
+                          <span className="co-bundle-count">
+                            {b.sheetIds.length} sheet{b.sheetIds.length === 1 ? "" : "s"}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          className="co-bundle-toggle"
+                          onClick={() =>
+                            setExpandedBundles((prev) => {
+                              const next = new Set(prev);
+                              if (next.has(b.id)) next.delete(b.id);
+                              else next.add(b.id);
+                              return next;
+                            })
+                          }
+                        >
+                          {expanded ? "Hide contents ▲" : "Show contents ▼"}
+                        </button>
+                        {expanded && (
+                          <ul className="co-bundle-contents">
+                            {sheetTitles.map((t, i) => (
+                              <li key={i}>{t}</li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                      <div className="co-bundle-actions">
+                        {alreadyPurchased ? (
+                          <span className="co-bundle-owned">Purchased ✓</span>
+                        ) : (
+                          <button
+                            type="button"
+                            className="co-bundle-buy"
+                            onClick={() => {
+                              addToCart({
+                                topicId: `bundle:${b.id}`,
+                                topicName: b.name,
+                                gradeId: "bundle",
+                                gradeName: "Bundle",
+                                amount: b.price,
+                              });
+                              setCartCount(getCartCount());
+                              setCartToast(b.name);
+                            }}
+                          >
+                            Buy bundle · ₹{b.price}
+                          </button>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
+          {loadingMore && (
+            <>
+              <div className="co-shimmer-card">
+                <div className="co-shimmer-icon" />
+                <div className="co-shimmer-text">
+                  <div className="co-shimmer-line long"></div>
+                  <div className="co-shimmer-line short"></div>
+                </div>
+              </div>
+              <div className="co-shimmer-card">
+                <div className="co-shimmer-icon" />
+                <div className="co-shimmer-text">
+                  <div className="co-shimmer-line long"></div>
+                  <div className="co-shimmer-line short"></div>
+                </div>
+              </div>
+              <div className="co-shimmer-card">
+                <div className="co-shimmer-icon" />
+                <div className="co-shimmer-text">
+                  <div className="co-shimmer-line long"></div>
+                  <div className="co-shimmer-line short"></div>
+                </div>
+              </div>
+              <div className="co-shimmer-card">
+                <div className="co-shimmer-icon" />
+                <div className="co-shimmer-text">
+                  <div className="co-shimmer-line long"></div>
+                  <div className="co-shimmer-line short"></div>
+                </div>
+              </div>
+              <div className="co-shimmer-card">
+                <div className="co-shimmer-icon" />
+                <div className="co-shimmer-text">
+                  <div className="co-shimmer-line long"></div>
+                  <div className="co-shimmer-line short"></div>
+                </div>
+              </div>
+            </>
+          )}
+
+          {/* Sentinel element for IntersectionObserver */}
+          <div className="observe-more" ref={sentinelRef} />
 
           {/* Trust bar */}
           <section className="co-trust" aria-label="What you get">

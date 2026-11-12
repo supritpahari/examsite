@@ -13,6 +13,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  onSnapshot,
   query,
   serverTimestamp,
   setDoc,
@@ -132,4 +133,32 @@ export function startHeartbeat(visitorId: string): () => void {
   return () => {
     if (timer) clearInterval(timer);
   };
+}
+
+/** Subscribe to live visitor stats updates. Returns an unsubscribe function. */
+export function subscribeToSiteStats(
+  onChange: (stats: SiteStats) => void
+): () => void {
+  const db = getFirestoreDb();
+  const col = collection(db, COLLECTION);
+  const q = query(col);
+
+  const unsub = onSnapshot(q, (snap) => {
+    const now = Date.now();
+    let online = 0;
+    snap.docs.forEach((d) => {
+      const data = d.data() as DocumentData;
+      const lastSeen = data.lastSeen;
+      let lastSeenMs = 0;
+      if (lastSeen && typeof (lastSeen as { toDate?: () => Date }).toDate === "function") {
+        lastSeenMs = (lastSeen as { toDate: () => Date }).toDate().getTime();
+      } else if (typeof lastSeen === "number") {
+        lastSeenMs = lastSeen;
+      }
+      if (now - lastSeenMs < ONLINE_WINDOW_MS) online += 1;
+    });
+    onChange({ totalVisitors: snap.size, onlineUsers: online });
+  });
+
+  return unsub;
 }

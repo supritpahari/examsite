@@ -37,7 +37,7 @@ import {
   DEFAULT_SITE_INFO,
   type SiteInfo,
 } from "@/lib/settings";
-import { fetchSiteStats } from "@/lib/stats";
+import { subscribeToSiteStats } from "@/lib/stats";
 import NoticesPanel from "./notices/panel";
 import FormulaSheetsPage from "./formula-sheets/FormulaSheets";
 import CouponsPanel from "./coupons/CouponsPanel";
@@ -106,7 +106,7 @@ function NavIcon({ name }: { name: string }) {
       );
     case "coupons":
       return (
-        <svg {...common}><path d="M1 4l3 2v11l-3 2V4zm19 2l-3 2v11l3 2V8zM19 4l3 2v3l-3 2v-3l3 2V4zM10 14l3-2V4l-3 2zm0 0l3 2v3l-3 2v-3l3 2v-3z" /></svg>
+        <svg {...common}><circle cx="12" cy="12" r="10" /><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.48 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8-3.59 8-8-3.59 8-8 8zm0-14c-3.31 0-6 2.69-6 6s2.69 6 6 6 6-2.69 6-6-2.69-6-6-6zm0 4c1.11 0 2 .89 2 2s-.89 2-2 2-2-.89-2-2 .89-2 2-2zm-2.75 5h1.72c1.64 0 2.66 1.34 2.66 2.94s-.91 2.94-2.66 2.94h-1.72z" fill="currentColor"/></svg>
       );
     case "control":
       return (
@@ -164,6 +164,8 @@ export default function AdminDashboard() {
 
   const router = useRouter();
 
+  const statsUnsubRef = useRef<(() => void) | null>(null);
+
   useEffect(() => {
     const unsub = onAuthState((user) => {
       if (user) {
@@ -193,15 +195,22 @@ export default function AdminDashboard() {
         loadSiteInfo()
           .then(setSiteInfo)
           .catch(() => setSiteInfo(DEFAULT_SITE_INFO));
-        fetchSiteStats()
-          .then(setStats)
-          .catch(() => setStats(null));
+        statsUnsubRef.current = subscribeToSiteStats((stats) => setStats(stats));
       } else {
         router.replace("/admin/login");
       }
     });
     return unsub;
   }, [router]);
+
+  useEffect(() => {
+    return () => {
+      if (statsUnsubRef.current) {
+        statsUnsubRef.current();
+        statsUnsubRef.current = null;
+      }
+    };
+  }, []);
 
   const handleDelete = (id: string) => {
     setPendingConfirm({
@@ -2115,8 +2124,12 @@ function NewExamModal({
     exam ? exam.duration.replace(/[^0-9]/g, "") || "60" : "60"
   );
   const [status, setStatus] = useState<AdminExam["status"]>(exam?.status ?? "draft");
+  const [price, setPrice] = useState(exam ? String(exam.price ?? 0) : "");
   const [takenOn, setTakenOn] = useState(
     exam && exam.takenOn !== "—" ? toIsoLocal(exam.takenOn) : ""
+  );
+  const [completesAt, setCompletesAt] = useState(
+    exam && exam.completesAt && exam.completesAt !== "—" ? toIsoLocal(exam.completesAt) : ""
   );
 
   const today = new Date().toLocaleDateString("en-US", {
@@ -2125,6 +2138,7 @@ function NewExamModal({
     year: "numeric",
   });
   const resolvedDate = status === "draft" ? "—" : takenOn || todayIsoLocal();
+  const resolvedCompletesAt = completesAt ? completesAt : "—";
 
   const generateCode = (): string => {
     if (exam?.code) return exam.code;
@@ -2145,6 +2159,8 @@ function NewExamModal({
       subject: exam?.subject ?? "Mixed",
       code: generateCode(),
       takenOn: resolvedDate,
+      completesAt: resolvedCompletesAt,
+      price: Number(price) || 0,
       status,
       attempts: exam?.attempts ?? 0,
       avgScore: exam?.avgScore ?? 0,
@@ -2185,6 +2201,19 @@ function NewExamModal({
         </div>
 
         <div className="ad-field" style={{ marginBottom: 16 }}>
+          <label>Attempt price (₹)</label>
+          <input
+            type="number"
+            min="0"
+            step="1"
+            value={price}
+            onChange={(e) => setPrice(e.target.value)}
+            placeholder="0"
+          />
+          <div className="ad-hint">Students pay this to start the test. 0 = free.</div>
+        </div>
+
+        <div className="ad-field" style={{ marginBottom: 16 }}>
           <label>Status</label>
           <div className="ad-seg">
             {(["draft", "scheduled", "completed"] as AdminExam["status"][]).map((s) => (
@@ -2213,12 +2242,23 @@ function NewExamModal({
           </div>
         )}
 
+        <div className="ad-field" style={{ marginBottom: 16 }}>
+          <label>Completion date &amp; time</label>
+          <input
+            type="datetime-local"
+            value={completesAt}
+            onChange={(e) => setCompletesAt(e.target.value)}
+          />
+          <div className="ad-hint">Exam completes after this; no one can enter or attempt afterwards. Leave blank for no end time.</div>
+        </div>
+
         <div className="ad-exam-preview">
           <span className={`badge ${statusMeta.cls}`}>{statusMeta.label}</span>
           <span className="ad-exam-preview-title">{title.trim() || "Untitled exam"}</span>
           <span className="ad-exam-preview-meta">
             {duration || "0"} min
             {status !== "draft" && ` · ${resolvedDate}`}
+            {completesAt && ` · completes ${completesAt}`} · ₹{Number(price) || 0}
           </span>
         </div>
 

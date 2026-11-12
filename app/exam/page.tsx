@@ -14,9 +14,11 @@ import {
 } from "@/lib/exams";
 import { fetchQuestions, type Question, type QuestionType } from "@/lib/questions";
 import { onAuthState, getAuthInstance } from "@/lib/firebase/client";
+import { getIdToken, type User } from "firebase/auth";
+import { hasPaidExam } from "@/lib/exam-purchases";
 import PhoneAuth from "../_components/PhoneAuth";
 import { fetchProfile } from "@/lib/profile";
-import { saveAttempt, hasAttemptBySession, hasAttemptByName } from "@/lib/attempts";
+import { saveAttempt, hasAttemptByUid } from "@/lib/attempts";
 import { getDeviceId } from "@/lib/session";
 import { renderMathHtml, extractImageUrls } from "@/lib/render-math";
 import FormulaMarks from "../_components/FormulaMarks";
@@ -156,6 +158,9 @@ function ExamContent() {
   const [ordered, setOrdered] = useState<Question[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [paid, setPaid] = useState(false);
+  const [paying, setPaying] = useState(false);
+  const [payError, setPayError] = useState<string | null>(null);
 
   const [stage, setStage] = useState<"lobby" | "test" | "result">("lobby");
 
@@ -213,6 +218,15 @@ function ExamContent() {
             return;
           }
         }
+        const completesAt = parseTakenOn(found.completesAt ?? "");
+        if (completesAt && Date.now() > completesAt.getTime()) {
+          setError(
+            "This exam has ended and is no longer accepting attempts."
+          );
+          setExam(found);
+          setLoading(false);
+          return;
+        }
         const questionIds = await fetchExamQuestionIds(found.id);
         const allQuestions = await fetchQuestions();
         const byId = new Map(allQuestions.map((q) => [q.id, q]));
@@ -233,18 +247,31 @@ function ExamContent() {
           setLoading(false);
           return;
         }
-        const already = await hasAttemptBySession(found.id, sessionId);
-        if (!active) return;
-        if (already) {
-          setError(
-            "You already attempted this test from this device. One attempt per candidate."
-          );
-          setExam(found);
-          setLoading(false);
-          return;
+        const uid = getAuthInstance().currentUser?.uid ?? "";
+        if (uid) {
+          const already = await hasAttemptByUid(found.id, uid);
+          if (!active) return;
+          if (already) {
+            setError(
+              "You already attempted this test. One attempt per candidate."
+            );
+            setExam(found);
+            setLoading(false);
+            return;
+          }
         }
         setOrdered(ord);
         setExam(found);
+        if (found.price > 0) {
+          try {
+            const isPaid = await hasPaidExam(found.id, uid);
+            if (active) setPaid(isPaid);
+          } catch {
+            if (active) setPaid(false);
+          }
+        } else {
+          if (active) setPaid(true);
+        }
       } catch {
         if (!active) return;
         setError("Something went wrong loading the exam. Please try again.");
@@ -261,23 +288,109 @@ function ExamContent() {
   const durationMinutes = exam ? parseMinutes(exam.duration) : 60;
 
   const [joinConfirmOpen, setJoinConfirmOpen] = useState(false);
+  const loadRazorpay = (): Promise<void> => {
+    if ((window as any).Razorpay) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = "https://checkout.razorpay.com/v1/checkout.js";
+      script.onload = () => resolve();
+      script.onerror = () => reject(new Error("Failed to load Razorpay"));
+      document.head.appendChild(script);
+    });
+  };
+
+  const handlePay = async () => {
+    if (!exam || paying) return;
+    const authInst = getAuthInstance();
+    if (!authInst.currentUser) {
+      setAuthDialogOpen(true);
+      return;
+    }
+    setPayError(null);
+    setPaying(true);
+    try {
+      const createRes = await fetch("/api/exam/payment/create-order", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${await getIdToken(authInst.currentUser as User)}`,
+        },
+        body: JSON.stringify({
+          examId: exam.id,
+          amount: exam.price,
+          title: exam.title,
+        }),
+      });
+      if (!createRes.ok) {
+        const errData = await createRes.json().catch(() => ({}));
+        throw new Error(errData.error || "Failed to create payment order");
+      }
+      const { orderId, amount, currency, key } = await createRes.json();
+      await loadRazorpay();
+
+      await new Promise<void>((resolve, reject) => {
+        const options = {
+          key,
+          amount,
+          currency,
+          name: "World of Physics",
+          description: `Exam: ${exam.title}`,
+          order_id: orderId,
+          prefill: {
+            contact: authInst.currentUser?.phoneNumber?.replace("+91", "") || "",
+          },
+          theme: { color: "#f39c12" },
+          handler: async (response: any) => {
+            try {
+              const verifyRes = await fetch("/api/exam/payment/verify", {
+                method: "POST",
+                headers: {
+                  "Content-Type": "application/json",
+                  Authorization: `Bearer ${await getIdToken(authInst.currentUser as User)}`,
+                },
+                body: JSON.stringify({
+                  razorpay_payment_id: response.razorpay_payment_id,
+                  razorpay_order_id: response.razorpay_order_id,
+                  razorpay_signature: response.razorpay_signature,
+                }),
+              });
+              if (!verifyRes.ok) {
+                const errData = await verifyRes.json().catch(() => ({}));
+                throw new Error(errData.error || "Payment verification failed");
+              }
+              setPaid(true);
+              resolve();
+            } catch (err) {
+              reject(err);
+            }
+          },
+          modal: {
+            ondismiss: () => reject(new Error("Payment cancelled.")),
+          },
+        };
+        const rzp = new (window as any).Razorpay(options);
+        rzp.open();
+      });
+    } catch (err) {
+      setPayError(err instanceof Error ? err.message : "Payment failed.");
+    } finally {
+      setPaying(false);
+    }
+  };
+
   const join = async () => {
     if (!exam || !name.trim() || !agreed || ordered.length === 0) return;
     if (!sessionId) return;
     try {
-      const already = await hasAttemptBySession(exam.id, sessionId);
-      if (already) {
-        setError(
-          "You already attempted this test from this device. One attempt per candidate."
-        );
-        return;
-      }
-      const sameName = await hasAttemptByName(exam.id, name.trim());
-      if (sameName) {
-        setError(
-          "An attempt already exists for the name you entered. One attempt per candidate."
-        );
-        return;
+      const uid = getAuthInstance().currentUser?.uid ?? "";
+      if (uid) {
+        const already = await hasAttemptByUid(exam.id, uid);
+        if (already) {
+          setError(
+            "You already attempted this test. One attempt per candidate."
+          );
+          return;
+        }
       }
     } catch {
       /* offline guards fail open */
@@ -530,7 +643,24 @@ function ExamContent() {
         </div>
       )}
 
-      {!loading && !error && exam && stage === "lobby" && (
+      {!loading && !error && exam && stage === "lobby" && exam.price > 0 && !paid && (
+        <div className="v2-center">
+          <div className="v2-lobby-card">
+            <div className="v2-cta-num">Payment required</div>
+            <h1 className="v2-lobby-title">{exam.title}</h1>
+            <p className="v2-lobby-desc">
+              This is a paid test. Complete the payment of ₹{exam.price} to
+              unlock and start the exam.
+            </p>
+            {payError && <div className="v2-error" style={{ color: "var(--color-danger)" }}>{payError}</div>}
+            <button className="btn v2-join" disabled={paying} onClick={handlePay}>
+              {paying ? "Processing…" : `Pay ₹${exam.price} & start`}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {!loading && !error && exam && stage === "lobby" && !(exam.price > 0 && !paid) && (
         <Lobby
           exam={exam}
           questionCount={ordered.length}

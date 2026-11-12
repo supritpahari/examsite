@@ -35,8 +35,10 @@ export default function ExamCreator({
   const [step, setStep] = useState(0);
   const [title, setTitle] = useState("");
   const [duration, setDuration] = useState("60");
+  const [price, setPrice] = useState("");
   const [status, setStatus] = useState<ExamStatus>("draft");
   const [takenOn, setTakenOn] = useState("");
+  const [completesAt, setCompletesAt] = useState("");
   const [mode, setMode] = useState<"chapter" | "choose">("chapter");
   const [selectedChapters, setSelectedChapters] = useState<Set<string>>(new Set());
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -54,6 +56,7 @@ export default function ExamCreator({
     year: "numeric",
   });
   const resolvedDate = status === "draft" ? "—" : takenOn || todayIsoLocal();
+  const resolvedCompletesAt = completesAt ? completesAt : "—";
 
   const chapters = useMemo(
     () =>
@@ -114,6 +117,8 @@ export default function ExamCreator({
         subject: "Mixed",
         code: generateCode(),
         takenOn: resolvedDate,
+        completesAt: resolvedCompletesAt,
+        price: Number(price) || 0,
         status,
         attempts: 0,
         avgScore: 0,
@@ -567,6 +572,19 @@ export default function ExamCreator({
                 </div>
               </div>
 
+              <div className="ec-field">
+                <label>Attempt price (₹)</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={price}
+                  onChange={(e) => setPrice(e.target.value)}
+                  placeholder="0"
+                />
+                <div className="ec-hint">Students pay this amount to start the test. Leave 0 for free.</div>
+              </div>
+
               {status !== "draft" && (
                 <div className="ec-field">
                   <label>Taken on</label>
@@ -578,6 +596,18 @@ export default function ExamCreator({
                   <div className="ec-hint">Pick a date and time. Leave blank to use today ({today}).</div>
                 </div>
               )}
+
+              <div className="ec-field">
+                <label>Completion date &amp; time</label>
+                <input
+                  type="datetime-local"
+                  value={completesAt}
+                  onChange={(e) => setCompletesAt(e.target.value)}
+                />
+                <div className="ec-hint">
+                  Exam completes after this date and time; no one can enter or attempt it afterwards. Leave blank for no end time.
+                </div>
+              </div>
             </>
           )}
 
@@ -690,7 +720,7 @@ export default function ExamCreator({
                 </div>
                 <div className="ec-card-title">{title.trim() || "Untitled exam"}</div>
                 <div className="ec-card-meta">
-                  {duration || "0"} min{status !== "draft" && ` · ${resolvedDate}`}
+                  {duration || "0"} min{status !== "draft" && ` · ${resolvedDate}`}{completesAt && ` · completes ${completesAt}`} · ₹{Number(price) || 0}
                 </div>
               </div>
 

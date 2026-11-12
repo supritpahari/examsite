@@ -72,12 +72,33 @@ interface FormulaSheetItem {
 }
 
 /** Fetch all uploaded formula sheets from the public API, organized by grade.
+ * Supports pagination via page and limit params.
  * Falls back to the static catalog if the API is unreachable. */
-export async function fetchCourseGradesFromApi(): Promise<CourseGrade[]> {
+export async function fetchCourseGradesFromApi(
+  page = 1,
+  limit = 5
+): Promise<{
+  grades: CourseGrade[];
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+  hasMore: boolean;
+}> {
   try {
-    const res = await fetch(FORMULA_SHEETS_API, { cache: "no-store" });
+    const res = await fetch(
+      `${FORMULA_SHEETS_API}?page=${page}&limit=${limit}`,
+      { cache: "no-store" }
+    );
     if (!res.ok) throw new Error(`API responded ${res.status}`);
-    const data = (await res.json()) as { items: FormulaSheetItem[] };
+    const data = (await res.json()) as {
+      items: FormulaSheetItem[];
+      total: number;
+      page: number;
+      limit: number;
+      totalPages: number;
+      hasMore: boolean;
+    };
     const items = data.items ?? [];
 
     const byGrade = new Map<string, CourseGrade>();
@@ -97,7 +118,35 @@ export async function fetchCourseGradesFromApi(): Promise<CourseGrade[]> {
         pdfName: item.pdfName || `${item.chapter || item.title}.pdf`,
       });
     }
-    return Array.from(byGrade.values()).sort((a, b) => a.name.localeCompare(b.name));
+    return {
+      grades: Array.from(byGrade.values()).sort((a, b) => a.name.localeCompare(b.name)),
+      total: data.total,
+      page: data.page,
+      limit: data.limit,
+      totalPages: data.totalPages,
+      hasMore: data.hasMore,
+    };
+  } catch {
+    return {
+      grades: [],
+      total: 0,
+      page: 1,
+      limit: 5,
+      totalPages: 0,
+      hasMore: false,
+    };
+  }
+}
+
+/** Fetch every uploaded formula sheet with its id (for bundle joins). */
+export async function fetchAllFormulaSheets(): Promise<FormulaSheetItem[]> {
+  try {
+    const res = await fetch(`${FORMULA_SHEETS_API}?page=1&limit=1000`, {
+      cache: "no-store",
+    });
+    if (!res.ok) throw new Error(`API responded ${res.status}`);
+    const data = (await res.json()) as { items: FormulaSheetItem[] };
+    return data.items ?? [];
   } catch {
     return [];
   }
@@ -212,7 +261,8 @@ export async function getTopicFromApi(
   gradeId: string,
   topicId: string
 ): Promise<CourseTopic | undefined> {
-  const grades = await fetchCourseGradesFromApi();
+  const result = await fetchCourseGradesFromApi(1, 1000);
+  const grades = result.grades;
   const grade = grades.find((g) => g.id === gradeId);
   if (!grade) return undefined;
   return grade.topics.find((t) => t.id === topicId);
@@ -271,10 +321,13 @@ export async function recordPurchase(
   return { ...data, id: ref.id, status: "paid", paidAt: null } as Purchase;
 }
 
-export async function hasPurchased(topicId: string): Promise<boolean> {
-  // Best-effort check: any paid purchase for this topic. In a real app you'd
-  // scope this by the logged-in user (Firebase UID).
+export async function hasPurchased(topicId: string, uid?: string): Promise<boolean> {
+  // Best-effort check: any paid purchase for this topic, scoped to the logged-in user.
   try {
+    if (uid) {
+      const purchases = await fetchPurchasesByUid(uid);
+      return purchases.some((p) => p.topicId === topicId && p.status === "paid");
+    }
     const purchases = await fetchPurchases();
     return purchases.some((p) => p.topicId === topicId && p.status === "paid");
   } catch {

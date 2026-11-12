@@ -99,6 +99,44 @@ export async function fetchQuestions(): Promise<Question[]> {
   return items;
 }
 
+/** Fetch a page of questions for infinite scroll.
+ * Returns questions sorted by createdAt descending, with hasMore flag.
+ */
+export async function fetchQuestionsPaginated({
+  page = 1,
+  limit = 10,
+}: { page?: number; limit?: number }): Promise<{
+  items: Question[];
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+  hasMore: boolean;
+}> {
+  const db = getFirestoreDb();
+  const snap = await getDocs(collection(db, COLLECTION));
+  const items = snap.docs.map(fromDoc);
+  items.sort((a, b) => {
+    const ta = (a.createdAt as { seconds?: number } | undefined)?.seconds ?? 0;
+    const tb = (b.createdAt as { seconds?: number } | undefined)?.seconds ?? 0;
+    return tb - ta;
+  });
+
+  const total = items.length;
+  const start = (page - 1) * limit;
+  const end = start + limit;
+  const paginatedItems = items.slice(start, end);
+
+  return {
+    items: paginatedItems,
+    total,
+    page,
+    limit,
+    totalPages: Math.ceil(total / limit),
+    hasMore: end < total,
+  };
+}
+
 export async function addQuestion(
   q: Omit<Question, "id" | "createdAt">
 ): Promise<Question> {

@@ -171,6 +171,15 @@ export async function hasAttemptBySession(
   return existing.some((a) => a.sessionId === sessionId);
 }
 
+export async function hasAttemptByUid(
+  examId: string,
+  uid: string
+): Promise<boolean> {
+  if (!examId || !uid) return false;
+  const existing = await fetchAttemptsByExam(examId);
+  return existing.some((a) => a.uid === uid);
+}
+
 export async function hasAttemptByName(
   examId: string,
   studentName: string

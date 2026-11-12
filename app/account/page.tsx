@@ -111,7 +111,7 @@ export default function AccountPage() {
       try {
         const [mine, catalog] = await Promise.all([
           fetchPurchasesByUid(user.uid),
-          fetchCourseGradesFromApi(),
+          fetchCourseGradesFromApi(1, 1000).then((r) => r.grades),
         ]);
         const byTopic = new Map<string, Sheet>();
         for (const g of catalog) {

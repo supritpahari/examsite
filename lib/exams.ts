@@ -20,6 +20,8 @@ export interface Exam {
   subject: string;
   code: string;
   takenOn: string;
+  completesAt: string;
+  price: number; // attempt price in INR (0 = free)
   status: ExamStatus;
   attempts: number;
   avgScore: number;
@@ -111,6 +113,8 @@ function fromDoc(d: QueryDocumentSnapshot): Exam {
     subject: asString(data.subject, "Mixed"),
     code: asString(data.code, ""),
     takenOn: asString(data.takenOn, "—"),
+    completesAt: asString(data.completesAt, "—"),
+    price: Number(data.price) || 0,
     status: EXAM_STATUSES.includes(data.status as ExamStatus)
       ? (data.status as ExamStatus)
       : "draft",
@@ -149,6 +153,8 @@ export async function addExam(
     subject: exam.subject,
     code: exam.code,
     takenOn: exam.takenOn,
+    completesAt: exam.completesAt,
+    price: Number(exam.price) || 0,
     status: exam.status,
     attempts: exam.attempts,
     avgScore: exam.avgScore,

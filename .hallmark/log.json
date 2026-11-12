@@ -1,0 +1,12 @@
+[
+  {
+    "date": "2026-11-08",
+    "macrostructure": "Stat-Led (marketing) · Workbench (app) · Long Document (content)",
+    "theme": "Hum",
+    "enrichment": "Tier-A CSS artefact (rebuilt CBT preview) — marketing only",
+    "brief": "World of Physics · whole-site redesign · playful · everything except the CBT exam (app/exam/page.tsx kept on legacy editorial skin)",
+    "scope": "app",
+    "nav": "N1b",
+    "footer": "Ft8 marquee (public) · single line (admin/legal)"
+  }
+]
