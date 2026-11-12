@@ -747,6 +747,10 @@ export default function CoursePage() {
             </div>
           </section>
 
+          <div style={{ padding: "0.5rem 1rem", fontFamily: "monospace", fontSize: "0.75rem", color: "#888", textAlign: "center" }}>
+            debug: grades={grades.length} topics={allTopics.length} hasMore={String(hasMore)}
+          </div>
+
           {[
             { title: "Class 11 Formulae", filter: (g: string) => /^class\\s*11/i.test(g.trim()) },
             { title: "Class 12 Formulae", filter: (g: string) => /^class\\s*12/i.test(g.trim()) },
