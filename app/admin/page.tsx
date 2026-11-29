@@ -1993,9 +1993,8 @@ function InformationPanel({
   const fields: { key: keyof SiteInfo; label: string; placeholder: string; type?: string }[] = [
     { key: "siteName", label: "Site name", placeholder: "World of Physics" },
     { key: "contactName", label: "Contact person", placeholder: "Mr. Biman Dhawa · Physics" },
-    { key: "phone", label: "Phone number", placeholder: "+91 00000 00000", type: "tel" },
+    { key: "phone", label: "WhatsApp number", placeholder: "+91 00000 00000", type: "tel" },
     { key: "email", label: "Email", placeholder: "hello@examsite.in", type: "email" },
-    { key: "address", label: "Address", placeholder: "Belda, IN" },
     { key: "tagline", label: "Tagline", placeholder: "The exam before the exam." },
   ];
 

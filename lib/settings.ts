@@ -88,7 +88,6 @@ export interface SiteInfo {
   contactName: string;
   phone: string;
   email: string;
-  address: string;
   tagline: string;
 }
 
@@ -165,7 +164,6 @@ export const DEFAULT_SITE_INFO: SiteInfo = {
   contactName: "Mr. Biman Dhawa",
   phone: "+91 00000 00000",
   email: "hello@examsite.in",
-  address: "Belda, IN",
   tagline: "The exam before the exam.",
 };
 

@@ -10,6 +10,7 @@ import FormulaMarks from "./_components/FormulaMarks";
 import { onAuthState } from "@/lib/firebase/client";
 import PhoneAuth from "./_components/PhoneAuth";
 import BuildInfo from "./_components/BuildInfo";
+import { whatsappHref } from "@/lib/whatsapp";
 
 export default function Home() {
   const [code, setCode] = useState("");
@@ -558,7 +559,9 @@ export default function Home() {
             </p>
             <div style={{ display: "flex", flexDirection: "column", gap: 1 }}>
               <a
-                href={`tel:${siteInfo.phone}`}
+                href={whatsappHref(siteInfo.phone)}
+                target="_blank"
+                rel="noopener noreferrer"
                 style={{
                   display: "flex",
                   alignItems: "center",
@@ -570,8 +573,8 @@ export default function Home() {
                   fontSize: 1,
                 }}
               >
-                <span style={{ fontSize: "1.25rem" }}>📞</span>
-                {siteInfo.phone}
+                <span style={{ fontSize: "1.25rem" }}>💬</span>
+                <span>WhatsApp: {siteInfo.phone}</span>
               </a>
               <a
                 href={`mailto:${siteInfo.email}`}

@@ -33,6 +33,7 @@ import { getDeviceId } from "@/lib/session";
 import { renderMathHtml, extractImageUrls } from "@/lib/render-math";
 import FormulaMarks from "../_components/FormulaMarks";
 import ConfirmDialog from "../_components/ConfirmDialog";
+import QuestionImage from "../_components/QuestionImage";
 
 interface RuntimeOption {
   id: string;
@@ -50,6 +51,12 @@ interface RuntimeQuestion {
   imageUrl?: string;
   options: RuntimeOption[];
   correctIndex: number;
+}
+
+/** Translated text for one question, keyed by option id. */
+interface TranslatedQuestionText {
+  prompt: string;
+  options: { id: string; text: string }[];
 }
 
 type PaletteState = "un" | "no" | "ans" | "mk" | "mkans";
@@ -177,9 +184,10 @@ function ExamContent() {
   const [name, setName] = useState("");
   const [agreed, setAgreed] = useState(false);
   const [language, setLanguage] = useState<TestLanguage>("en");
-  const [translating, setTranslating] = useState(false);
-  const [translateWarning, setTranslateWarning] = useState("");
-  const translatedCacheRef = useRef<Partial<Record<TestLanguage, Question[]>>>({});
+  const [translatedQuestions, setTranslatedQuestions] = useState<Record<string, TranslatedQuestionText>>({});
+  const [translatingCurrent, setTranslatingCurrent] = useState(false);
+  const [translateNotice, setTranslateNotice] = useState("");
+  const pendingTranslationsRef = useRef<Set<string>>(new Set());
 
   const [sessionId] = useState<string>(() => {
     if (typeof window === "undefined") return "";
@@ -401,7 +409,7 @@ function ExamContent() {
   };
 
   const join = async () => {
-    if (!exam || !name.trim() || !agreed || ordered.length === 0 || translating) return;
+    if (!exam || !name.trim() || !agreed || ordered.length === 0) return;
     if (!sessionId) return;
     try {
       const uid = getAuthInstance().currentUser?.uid ?? "";
@@ -417,38 +425,11 @@ function ExamContent() {
     } catch {
       /* offline guards fail open */
     }
-    // Translate only what is needed: strings already in the chosen language
-    // are left untouched. Results are cached per language for this page.
-    let source = ordered;
-    const cached = translatedCacheRef.current[language];
-    if (cached) {
-      source = cached;
-    } else if (questionNeedsTranslation(ordered, language)) {
-      setTranslating(true);
-      setTranslateWarning("");
-      try {
-        const result = await translateQuestions(ordered, language);
-        source = result.questions;
-        translatedCacheRef.current[language] = source;
-        if (result.failed > 0) {
-          setTranslateWarning(
-            "Some questions could not be translated, so their original text is shown."
-          );
-        }
-      } catch {
-        source = ordered;
-        setTranslateWarning(
-          "Translation is unavailable right now — continuing with the original text."
-        );
-      } finally {
-        setTranslating(false);
-      }
-    }
-
     // Any number of students may take the same exam at the same time —
     // there is intentionally no global session lock here. (Per-device and
     // per-name duplicate-attempt guards above still apply.)
-    const rt = buildRuntime(source);
+    // Translation happens lazily, per question, as the student navigates.
+    const rt = buildRuntime(ordered);
     runtimeRef.current = rt;
     setRuntime(rt);
     setAnswers(new Array(rt.length).fill(null));
@@ -623,6 +604,40 @@ function ExamContent() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [runtime, answers, visited, marked]);
 
+  // Translate the question currently on screen, on demand. Nothing is
+  // translated at join time, so the test starts instantly.
+  useEffect(() => {
+    if (stage !== "test" || runtime.length === 0) return;
+    const q = runtime[current];
+    if (!q || !questionNeedsTranslation(q, language)) return;
+    if (translatedQuestions[q.id] || pendingTranslationsRef.current.has(q.id)) return;
+
+    let active = true;
+    pendingTranslationsRef.current.add(q.id);
+    setTranslatingCurrent(true);
+    translateQuestions([q], language)
+      .then(({ questions }) => {
+        if (!active) return;
+        if (questions[0]) {
+          setTranslatedQuestions((prev) => ({ ...prev, [q.id]: questions[0] }));
+          setTranslateNotice("");
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setTranslateNotice("Could not translate this question — showing the original text.");
+        }
+      })
+      .finally(() => {
+        pendingTranslationsRef.current.delete(q.id);
+        if (pendingTranslationsRef.current.size === 0) setTranslatingCurrent(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [stage, current, language, runtime, translatedQuestions]);
+
   if (auth === "loading") {
     return (
       <div className="v2-center">
@@ -710,8 +725,6 @@ function ExamContent() {
           setAgreed={setAgreed}
           language={language}
           setLanguage={setLanguage}
-          translating={translating}
-          translateWarning={translateWarning}
           onJoin={() => setJoinConfirmOpen(true)}
         />
       )}
@@ -730,7 +743,16 @@ function ExamContent() {
 
       {!loading && !error && exam && stage === "test" && runtime.length > 0 && (
         (() => {
-          const currentQuestion = runtime[current];
+          const baseQuestion = runtime[current];
+          const translated = translatedQuestions[baseQuestion.id];
+          const currentQuestion: RuntimeQuestion = {
+            ...baseQuestion,
+            prompt: translated?.prompt ?? baseQuestion.prompt,
+            options: baseQuestion.options.map((o) => ({
+              ...o,
+              text: translated?.options.find((t) => t.id === o.id)?.text ?? o.text,
+            })),
+          };
           const imageUrls = [
             ...(currentQuestion.imageUrl ? [currentQuestion.imageUrl] : []),
             ...extractImageUrls(currentQuestion.prompt),
@@ -793,6 +815,14 @@ function ExamContent() {
               {/* ---------- Main ---------- */}
               <div className="cbt-main">
                 <section className="cbt-qcol">
+                  {(translatingCurrent || translateNotice) && (
+                    <div
+                      className={`cbt-translate-status${translateNotice ? " warn" : ""}`}
+                      role="status"
+                    >
+                      {translateNotice || "Translating this question…"}
+                    </div>
+                  )}
                   {answersLocked && (
                     <div
                       className={`cbt-limit-banner${limitNudge ? " nudge" : ""}`}
@@ -829,8 +859,7 @@ function ExamContent() {
                     {imageUrls.length > 0 && (
                       <div className="cbt-qimgs">
                         {imageUrls.map((src, i) => (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img
+                          <QuestionImage
                             key={`${src}-${i}`}
                             src={src}
                             alt="Question diagram"
@@ -865,8 +894,7 @@ function ExamContent() {
                                 dangerouslySetInnerHTML={{ __html: renderMathHtml(opt.text) }}
                               />
                               {opt.imageUrl && (
-                                // eslint-disable-next-line @next/next/no-img-element
-                                <img
+                                <QuestionImage
                                   className="cbt-opt-img"
                                   src={opt.imageUrl}
                                   alt={`Option ${OPTION_KEYS[i]}`}
@@ -1076,7 +1104,13 @@ function ExamContent() {
       )}
 
       {!loading && !error && exam && stage === "result" && (
-        <SubmittedScreen exam={exam} name={name} runtime={runtime} scoring={scoring} />
+        <SubmittedScreen
+          exam={exam}
+          name={name}
+          runtime={runtime}
+          scoring={scoring}
+          translatedQuestions={translatedQuestions}
+        />
       )}
 
       {confirmOpen && (
@@ -1278,8 +1312,6 @@ function Lobby({
   setAgreed,
   language,
   setLanguage,
-  translating,
-  translateWarning,
   onJoin,
 }: {
   exam: Exam;
@@ -1291,11 +1323,9 @@ function Lobby({
   setAgreed: (v: boolean) => void;
   language: TestLanguage;
   setLanguage: (v: TestLanguage) => void;
-  translating: boolean;
-  translateWarning: string;
   onJoin: () => void;
 }) {
-  const canJoin = name.trim().length > 0 && agreed && !translating;
+  const canJoin = name.trim().length > 0 && agreed;
   return (
     <div className="v2-center">
       <div className="v2-lobby-card">
@@ -1372,18 +1402,12 @@ function Lobby({
             <option value="bn">বাংলা (Bengali)</option>
           </select>
           <div className="v2-lang-hint">
-            Questions not already in this language are translated before the test starts.
+            Questions are translated as you go, when you reach them.
           </div>
         </div>
 
-        {translateWarning && (
-          <div className="v2-translate-note" role="status">
-            {translateWarning}
-          </div>
-        )}
-
         <button className="btn v2-join" disabled={!canJoin} onClick={onJoin}>
-          {translating ? "Preparing your test…" : "Join test"}
+          Join test
         </button>
       </div>
     </div>
@@ -1395,11 +1419,13 @@ function SubmittedScreen({
   name,
   runtime,
   scoring,
+  translatedQuestions,
 }: {
   exam: Exam;
   name: string;
   runtime: RuntimeQuestion[];
   scoring: ScoringResult | null;
+  translatedQuestions: Record<string, TranslatedQuestionText>;
 }) {
   const [pdfBusy, setPdfBusy] = useState(false);
   const [pdfError, setPdfError] = useState<string | null>(null);
@@ -1415,13 +1441,19 @@ function SubmittedScreen({
         duration: exam.duration,
         code: exam.code,
         studentName: name.trim() || "Anonymous",
-        questions: runtime.map((q) => ({
-          prompt: q.prompt,
-          marks: q.marks,
-          negative: q.negative,
-          imageUrl: q.imageUrl,
-          options: q.options.map((o) => ({ text: o.text, imageUrl: o.imageUrl })),
-        })),
+        questions: runtime.map((q) => {
+          const translated = translatedQuestions[q.id];
+          return {
+            prompt: translated?.prompt ?? q.prompt,
+            marks: q.marks,
+            negative: q.negative,
+            imageUrl: q.imageUrl,
+            options: q.options.map((o) => ({
+              text: translated?.options.find((t) => t.id === o.id)?.text ?? o.text,
+              imageUrl: o.imageUrl,
+            })),
+          };
+        }),
       });
     } catch {
       setPdfError("Could not generate the PDF right now. Please try again.");
@@ -1841,6 +1873,20 @@ const CSS = `
     border-color: #d99a2b;
     background: #fff0cf;
     color: #6d4404;
+  }
+  .cbt-translate-status {
+    margin: 10px 16px 0;
+    padding: 7px 12px;
+    border: 1px solid #bcd4f5;
+    background: #eef5ff;
+    color: #295181;
+    border-radius: 6px;
+    font-size: 12px;
+  }
+  .cbt-translate-status.warn {
+    border-color: #f0d79a;
+    background: #fff8e8;
+    color: #785613;
   }
 
   /* ---------- Main layout ---------- */

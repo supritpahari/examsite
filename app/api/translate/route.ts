@@ -7,22 +7,12 @@
  *   3. Google Cloud Translation v2 — cheap paid fallback, enabled by setting
  *      GOOGLE_TRANSLATE_API_KEY in .env.local (roughly $20 per 1M characters).
  *
- * If every provider fails, the original string is returned so the test can
- * still start, and the client shows a warning.
- *
- * Math fragments, braces and image URLs are protected with tokens before a
- * request and restored afterwards.
+ * The client sends only plain-language chunks; LaTeX, URLs and image markdown
+ * are kept out of the request entirely, so they never get mangled. If every
+ * provider fails, the original chunk is returned and the client shows a note.
  */
 
-import {
-  detectLanguage,
-  hasTranslatableLetters,
-  needsTranslation,
-  protectFragments,
-  restoreFragments,
-  type ProtectedText,
-  type TestLanguage,
-} from "@/lib/translation";
+import { needsTranslation, type TestLanguage } from "@/lib/translation";
 
 const MAX_TEXTS = 400;
 const MAX_CHARS = 6000;
@@ -44,7 +34,6 @@ async function viaMyMemory(
   source: SourceLang,
   target: TestLanguage
 ): Promise<string | null> {
-  // Anonymous MyMemory requests are capped at ~500 characters each.
   if (text.length > 450) return null;
   const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(
     text
@@ -106,31 +95,21 @@ async function viaGooglePaid(
   return data.data?.translations?.[0]?.translatedText?.trim() || null;
 }
 
-interface TranslateOneResult {
-  text: string;
-  failed: boolean;
-}
-
 async function translateOne(
   text: string,
   target: TestLanguage
-): Promise<TranslateOneResult> {
+): Promise<{ text: string; failed: boolean }> {
   if (!needsTranslation(text, target)) return { text, failed: false };
 
-  const safe: ProtectedText = protectFragments(text);
-  if (!hasTranslatableLetters(safe)) return { text, failed: false };
-
-  const cacheKey = `${target}|${safe.text}`;
+  const cacheKey = `${target}|${text}`;
   const cached = cache.get(cacheKey);
-  if (cached) return { text: restoreFragments(cached, safe), failed: false };
+  if (cached) return { text: cached, failed: false };
 
-  const source: SourceLang =
-    detectLanguage(text) ?? (target === "en" ? "bn" : "en");
-
+  const source: SourceLang = needsTranslation(text, "en") ? "bn" : "en";
   let translated: string | null = null;
   for (const provider of [viaMyMemory, viaGooglePublic, viaGooglePaid]) {
     try {
-      translated = await provider(safe.text, source, target);
+      translated = await provider(text, source, target);
     } catch {
       translated = null;
     }
@@ -139,7 +118,7 @@ async function translateOne(
 
   if (!translated) return { text, failed: true };
   remember(cacheKey, translated);
-  return { text: restoreFragments(translated, safe), failed: false };
+  return { text: translated, failed: false };
 }
 
 export async function POST(request: Request): Promise<Response> {
@@ -162,8 +141,7 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json({ error: "Text too long" }, { status: 400 });
   }
 
-  const results: TranslateOneResult[] = new Array(texts.length);
-  // Small batches keep the free providers happy without serialising everything.
+  const results: { text: string; failed: boolean }[] = new Array(texts.length);
   for (let i = 0; i < texts.length; i += 4) {
     const batch = texts.slice(i, i + 4);
     const done = await Promise.all(batch.map((t) => translateOne(t, target)));

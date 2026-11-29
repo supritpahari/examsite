@@ -33,13 +33,12 @@ export function questionNeedsTranslation<T extends TranslatableQuestion>(
 }
 
 /* ------------------------------------------------------------------ */
-/* Math / URL protection                                              */
+/* Segment splitting — never send math / URLs to the translator        */
 /* ------------------------------------------------------------------ */
 
-export interface ProtectedText {
-  text: string;
-  tokens: string[];
-  prefix: string;
+export interface TextSegment {
+  type: "text" | "raw";
+  value: string;
 }
 
 function matchingBrace(text: string, open: number): number {
@@ -54,93 +53,125 @@ function matchingBrace(text: string, open: number): number {
   return -1;
 }
 
+/** Consume a LaTeX command including its brace groups and ^/_ arguments. */
+function consumeCommand(text: string, start: number): number {
+  let j = start + 1;
+  while (j < text.length && /[A-Za-z]/.test(text[j])) j++;
+  let grew = true;
+  while (grew) {
+    grew = false;
+    while (text[j] === "{") {
+      const end = matchingBrace(text, j);
+      if (end < 0) break;
+      j = end + 1;
+      grew = true;
+    }
+    if ((text[j] === "^" || text[j] === "_") && j + 1 < text.length) {
+      let k = j + 1;
+      if (text[k] === "{") {
+        const end = matchingBrace(text, k);
+        if (end > k) k = end + 1;
+      } else if (/[A-Za-z0-9]/.test(text[k])) {
+        k++;
+      }
+      j = k;
+      grew = true;
+    }
+  }
+  return j === start + 1 ? start + 1 : j;
+}
+
+const SPECIAL_RE =
+  /^(?:!\[[^\]]*\]\([^)]+\)|https?:\/\/[^\s<>"')]+|\$[^$\n]*\$)/;
+
 /**
- * Replace LaTeX commands, braces, `$…$` math and image URLs with short opaque
- * tokens before sending text to a translator, then restore them afterwards.
- * This keeps `\frac{a}{b}`, `\vec{v}`, markdown images, etc. intact.
+ * Split text into natural-language chunks and raw fragments (LaTeX, `$…$`,
+ * braces, image markdown and URLs). Only the `text` chunks are translated, so
+ * formulas and images are returned byte-for-byte exactly as stored.
  */
-export function protectFragments(text: string): ProtectedText {
-  let prefix = "ZQ";
-  // Avoid colliding with a token that happens to appear in the source text.
-  while (new RegExp(`${prefix}\\d+XZ`, "i").test(text)) prefix += "Q";
-
-  const tokens: string[] = [];
-  let out = "";
-  let i = 0;
-
-  const push = (fragment: string) => {
-    const index = tokens.push(fragment) - 1;
-    out += `${prefix}${index}XZ`;
+export function splitForTranslation(text: string): TextSegment[] {
+  const segments: TextSegment[] = [];
+  let buffer = "";
+  const flush = () => {
+    if (buffer) segments.push({ type: "text", value: buffer });
+    buffer = "";
   };
 
+  let i = 0;
   while (i < text.length) {
-    const rest = text.slice(i);
-    const special = rest.match(
-      /^(?:!\[[^\]]*\]\([^)]+\)|https?:\/\/[^\s<>"')]+|\$[^$\n]*\$)/
-    );
+    const special = text.slice(i).match(SPECIAL_RE);
     if (special) {
-      push(special[0]);
+      flush();
+      segments.push({ type: "raw", value: special[0] });
       i += special[0].length;
       continue;
     }
 
     const ch = text[i];
     if (ch === "\\") {
-      let j = i + 1;
-      while (j < text.length && /[A-Za-z]/.test(text[j])) j++;
-      let grew = true;
-      while (grew) {
-        grew = false;
-        while (text[j] === "{") {
-          const end = matchingBrace(text, j);
-          if (end < 0) break;
-          j = end + 1;
-          grew = true;
-        }
-        if ((text[j] === "^" || text[j] === "_") && j + 1 < text.length) {
-          let k = j + 1;
-          if (text[k] === "{") {
-            const end = matchingBrace(text, k);
-            if (end > k) k = end + 1;
-          } else if (/[A-Za-z0-9]/.test(text[k])) {
-            k++;
-          }
-          j = k;
-          grew = true;
-        }
-      }
-      if (j === i + 1) j++; // lone backslash
-      push(text.slice(i, j));
-      i = j;
+      const end = consumeCommand(text, i);
+      flush();
+      segments.push({ type: "raw", value: text.slice(i, end) });
+      i = end;
       continue;
     }
-
     if (ch === "{" || ch === "}") {
-      push(ch);
+      flush();
+      segments.push({ type: "raw", value: ch });
       i++;
       continue;
     }
+    if ((ch === "^" || ch === "_") && i + 1 < text.length) {
+      let k = i + 1;
+      if (text[k] === "{") {
+        const end = matchingBrace(text, k);
+        if (end > k) k = end + 1;
+      } else if (/[A-Za-z0-9]/.test(text[k])) {
+        k++;
+      }
+      if (k > i + 1) {
+        flush();
+        segments.push({ type: "raw", value: text.slice(i, k) });
+        i = k;
+        continue;
+      }
+    }
 
-    out += ch;
+    buffer += ch;
     i++;
   }
-
-  return { text: out, tokens, prefix };
+  flush();
+  return segments;
 }
 
-/** Put the protected spans back after translation. */
-export function restoreFragments(translated: string, safe: ProtectedText): string {
-  const re = new RegExp(`${safe.prefix}\\s*(\\d+)\\s*XZ`, "gi");
-  return translated.replace(re, (_m, n) => safe.tokens[Number(n)] ?? "");
+function hasLetters(text: string): boolean {
+  return /[A-Za-z\u0980-\u09FF]/.test(text);
 }
 
-/** Any human language left after protection? (math-only strings are skipped.) */
-export function hasTranslatableLetters(safe: ProtectedText): boolean {
-  const stripped = safe.text.replace(
-    new RegExp(`${safe.prefix}\\s*\\d+\\s*XZ`, "gi"),
-    ""
-  );
-  return /[A-Za-z\u0980-\u09FF]/.test(stripped);
+/** Indices of the chunks that actually need a translation request. */
+function translatableIndexes(segments: TextSegment[], target: TestLanguage): number[] {
+  return segments
+    .map((seg, i) =>
+      seg.type === "text" &&
+      needsTranslation(seg.value, target) &&
+      hasLetters(seg.value)
+        ? i
+        : -1
+    )
+    .filter((i) => i >= 0);
+}
+
+/** Stitch translated chunks back together with untouched raw fragments. */
+function applyTranslations(
+  segments: TextSegment[],
+  indexes: number[],
+  values: string[]
+): string {
+  const byIndex = new Map<number, string>();
+  indexes.forEach((idx, k) => byIndex.set(idx, values[k] ?? segments[idx].value));
+  return segments
+    .map((seg, i) => (seg.type === "raw" ? seg.value : byIndex.get(i) ?? seg.value))
+    .join("");
 }
 
 /* ------------------------------------------------------------------ */
@@ -159,19 +190,33 @@ export async function translateQuestions<T extends TranslatableQuestion>(
   target: TestLanguage
 ): Promise<TranslateResult<T>> {
   const texts: string[] = [];
-  const positions: { qi: number; oi?: number }[] = [];
+  const refs: {
+    qi: number;
+    oi?: number;
+    segments: TextSegment[];
+    indexes: number[];
+    start: number;
+  }[] = [];
 
   questions.forEach((q, qi) => {
-    if (needsTranslation(q.prompt, target)) {
-      positions.push({ qi });
-      texts.push(q.prompt);
+    const targets: { oi?: number; value: string }[] = [
+      { value: q.prompt },
+      ...q.options.map((o, oi) => ({ oi, value: o.text })),
+    ];
+    for (const targetItem of targets) {
+      if (!needsTranslation(targetItem.value, target)) continue;
+      const segments = splitForTranslation(targetItem.value);
+      const indexes = translatableIndexes(segments, target);
+      if (indexes.length === 0) continue;
+      refs.push({
+        qi,
+        oi: targetItem.oi,
+        segments,
+        indexes,
+        start: texts.length,
+      });
+      for (const idx of indexes) texts.push(segments[idx].value);
     }
-    q.options.forEach((o, oi) => {
-      if (needsTranslation(o.text, target)) {
-        positions.push({ qi, oi });
-        texts.push(o.text);
-      }
-    });
   });
 
   if (texts.length === 0) return { questions, failed: 0 };
@@ -190,12 +235,14 @@ export async function translateQuestions<T extends TranslatableQuestion>(
     options: q.options.map((o) => ({ ...o })),
   }));
 
-  positions.forEach((pos, i) => {
-    const value = translated[i];
-    if (!value) return;
-    if (pos.oi === undefined) clone[pos.qi].prompt = value;
-    else clone[pos.qi].options[pos.oi].text = value;
-  });
+  for (const ref of refs) {
+    const values = ref.indexes.map(
+      (_idx, k) => translated[ref.start + k] ?? ref.segments[_idx].value
+    );
+    const rebuilt = applyTranslations(ref.segments, ref.indexes, values);
+    if (ref.oi === undefined) clone[ref.qi].prompt = rebuilt;
+    else clone[ref.qi].options[ref.oi].text = rebuilt;
+  }
 
   return { questions: clone, failed: data.failed ?? 0 };
 }

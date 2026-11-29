@@ -1,6 +1,7 @@
 /* Hallmark · genre: playful · theme: Hum · design-system: design.md · designed-as-app */
 import LegalDoc from "../_components/LegalDoc";
 import { loadSiteInfo, DEFAULT_SITE_INFO } from "@/lib/settings";
+import { whatsappHref } from "@/lib/whatsapp";
 
 export default async function PrivacyPolicyPage() {
   const siteInfo = await loadSiteInfo().catch(() => DEFAULT_SITE_INFO);
@@ -96,7 +97,7 @@ export default async function PrivacyPolicyPage() {
         Depending on your location, you may have the right to access, correct, export, or
         delete your personal data, and to object to certain processing. To exercise these
         rights, contact us at <a href={`mailto:${contactEmail}`}>{contactEmail}</a> or
-        call <a href={`tel:${contactPhone}`}>{contactPhone}</a>.
+        message us on <a href={whatsappHref(contactPhone)} target="_blank" rel="noopener noreferrer">WhatsApp: {contactPhone}</a>.
       </p>
 
       <h2>8 · Children&apos;s Privacy</h2>
@@ -123,8 +124,8 @@ export default async function PrivacyPolicyPage() {
       <h2>11 · Contact</h2>
       <p>
         Questions about this policy? Email{" "}
-        <a href={`mailto:${contactEmail}`}>{contactEmail}</a> or write to Mr. Biman
-        Dhawa, Belda, India. Phone: <a href={`tel:${contactPhone}`}>{contactPhone}</a>.
+        <a href={`mailto:${contactEmail}`}>{contactEmail}</a> or message us on{" "}
+        <a href={whatsappHref(contactPhone)} target="_blank" rel="noopener noreferrer">WhatsApp: {contactPhone}</a>.
       </p>
     </LegalDoc>
   );

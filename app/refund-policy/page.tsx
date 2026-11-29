@@ -1,6 +1,7 @@
 /* Hallmark · genre: playful · theme: Hum · design-system: design.md · designed-as-app */
 import LegalDoc from "../_components/LegalDoc";
 import { loadSiteInfo, DEFAULT_SITE_INFO } from "@/lib/settings";
+import { whatsappHref } from "@/lib/whatsapp";
 
 export default async function RefundPolicyPage() {
   const siteInfo = await loadSiteInfo().catch(() => DEFAULT_SITE_INFO);
@@ -48,8 +49,12 @@ export default async function RefundPolicyPage() {
       <p>
         For payment or delivery issues, contact us at{" "}
         <a href={`mailto:${contactEmail}`}>{contactEmail}</a>
-        {contactPhone ? ` or ${contactPhone}` : ""}. We will do our best to resolve any
-        delivery problem promptly.
+        {contactPhone ? (
+          <>
+            {" "}or message us on{" "}
+            <a href={whatsappHref(contactPhone)} target="_blank" rel="noopener noreferrer">WhatsApp: {contactPhone}</a>
+          </>
+        ) : null}. We will do our best to resolve any delivery problem promptly.
       </p>
     </LegalDoc>
   );

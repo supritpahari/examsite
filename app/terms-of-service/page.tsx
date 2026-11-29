@@ -1,6 +1,7 @@
 /* Hallmark · genre: playful · theme: Hum · design-system: design.md · designed-as-app */
 import LegalDoc from "../_components/LegalDoc";
 import { loadSiteInfo, DEFAULT_SITE_INFO } from "@/lib/settings";
+import { whatsappHref } from "@/lib/whatsapp";
 
 export default async function TermsOfServicePage() {
   const siteInfo = await loadSiteInfo().catch(() => DEFAULT_SITE_INFO);
@@ -34,8 +35,8 @@ export default async function TermsOfServicePage() {
         code by SMS to sign in. On supported browsers, your device may auto-fill the code
         (WebOTP). You may enter the code manually instead. By signing in you consent to
         receiving SMS messages for authentication. Standard carrier message rates may apply.
-        Contact us at <a href={`mailto:${contactEmail}`}>{contactEmail}</a> or
-        <a href={`tel:${contactPhone}`}>{contactPhone}</a> for sign-in issues.
+        Contact us at <a href={`mailto:${contactEmail}`}>{contactEmail}</a> or{" "}
+        <a href={whatsappHref(contactPhone)} target="_blank" rel="noopener noreferrer">WhatsApp: {contactPhone}</a> for sign-in issues.
       </p>
 
       <h2>3 · One Attempt Per Device</h2>
@@ -112,9 +113,8 @@ export default async function TermsOfServicePage() {
       <h2>13 · Contact</h2>
       <p>
         Questions about these Terms? Email{" "}
-        <a href={`mailto:${contactEmail}`}>{contactEmail}</a> or call
-        <a href={`tel:${contactPhone}`}>{contactPhone}</a>, or write to Mr. Biman Dhawa,
-        Belda, India.
+        <a href={`mailto:${contactEmail}`}>{contactEmail}</a> or message us on{" "}
+        <a href={whatsappHref(contactPhone)} target="_blank" rel="noopener noreferrer">WhatsApp: {contactPhone}</a>.
       </p>
     </LegalDoc>
   );
