@@ -250,15 +250,26 @@ function AdminStudentAnalysis() {
                           const correctIdx = q
                             ? q.options.findIndex((o) => o.id === ans.correctOptionId)
                             : -1;
-                          const status =
-                            ans.chosen == null ? "skip" : ans.correct ? "ok" : "bad";
+                          const status = ans.counted === false
+                            ? "excluded"
+                            : ans.chosen == null
+                            ? "skip"
+                            : ans.correct
+                            ? "ok"
+                            : "bad";
                           return (
                             <li className={`ads-q ${status}`} key={`${ans.questionId}-${qi}`}>
                               <div className="ads-q-head">
                                 <span className="ads-q-num">Q. {qi + 1}</span>
                                 {q?.chapter && <span className="ads-q-chapter">{q.chapter}</span>}
                                 <span className={`ads-q-tag ${status}`}>
-                                  {status === "ok" ? "Correct" : status === "bad" ? "Wrong" : "Unattempted"}
+                                  {status === "excluded"
+                                    ? "Not counted"
+                                    : status === "ok"
+                                    ? "Correct"
+                                    : status === "bad"
+                                    ? "Wrong"
+                                    : "Unattempted"}
                                 </span>
                                 <span className="ads-q-marks">
                                   {ans.marks > 0 ? `+${ans.marks}` : ans.marks < 0 ? `${ans.marks}` : "0"}
@@ -440,6 +451,7 @@ const CSS = `
   .ads-q.ok { border-left-color: var(--color-mint-deep); }
   .ads-q.bad { border-left-color: var(--color-accent); }
   .ads-q.skip { border-left-color: var(--color-faint); }
+  .ads-q.excluded { border-left-color: var(--color-faint); opacity: 0.7; }
   .ads-q-head { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; flex-wrap: wrap; }
   .ads-q-num {
     font-family: var(--font-mono); font-size: 12px; font-weight: 600; color: var(--color-ink);
@@ -455,6 +467,7 @@ const CSS = `
   .ads-q-tag.ok { background: var(--color-mint-deep); }
   .ads-q-tag.bad { background: var(--color-accent); }
   .ads-q-tag.skip { background: var(--color-faint); color: var(--color-ink); }
+  .ads-q-tag.excluded { background: var(--color-faint); color: var(--color-ink); }
   .ads-q-marks {
     margin-left: auto; font-family: var(--font-mono); font-size: 13px; font-weight: 600;
   }

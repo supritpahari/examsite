@@ -12,7 +12,7 @@ import { todayIsoLocal } from "@/lib/exams";
 const STEPS = [
   { label: "Details", desc: "Give your exam a name, duration and status." },
   { label: "Questions", desc: "Pick questions by chapter or choose them individually." },
-  { label: "Review", desc: "Set the marks and negative marking for each question, confirm the set, then create your exam." },
+  { label: "Review", desc: "Set the number of compulsory questions, adjust marks, then create your exam." },
   { label: "Created", desc: "Your exam is saved — share the code or link with students." },
 ];
 
@@ -44,6 +44,7 @@ export default function ExamCreator({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [marksMap, setMarksMap] = useState<Record<string, number>>({});
   const [negativeMap, setNegativeMap] = useState<Record<string, number>>({});
+  const [requiredCount, setRequiredCount] = useState("");
   const [search, setSearch] = useState("");
   const [created, setCreated] = useState<Exam | null>(null);
   const [saving, setSaving] = useState(false);
@@ -93,6 +94,12 @@ export default function ExamCreator({
     return map;
   }, [finalIds, questions]);
 
+  /** How many attempted questions count for scoring; 0 means every question. */
+  const effectiveRequired = Math.max(
+    0,
+    Math.min(finalIds.length, Math.floor(Number(requiredCount) || 0))
+  );
+
   const filtered = questions.filter((q) =>
     q.prompt.toLowerCase().includes(search.trim().toLowerCase())
   );
@@ -123,6 +130,7 @@ export default function ExamCreator({
         attempts: 0,
         avgScore: 0,
         duration: `${duration || "0"} min`,
+        requiredQuestions: effectiveRequired,
       });
       if (finalIds.length) {
         await setExamQuestions(exam.id, finalIds, marksMap, negativeMap);
@@ -199,6 +207,7 @@ export default function ExamCreator({
     setSelectedIds(new Set());
     setMarksMap({});
     setNegativeMap({});
+    setRequiredCount("");
     setSearch("");
   };
 
@@ -721,6 +730,43 @@ export default function ExamCreator({
                 <div className="ec-card-title">{title.trim() || "Untitled exam"}</div>
                 <div className="ec-card-meta">
                   {duration || "0"} min{status !== "draft" && ` · ${resolvedDate}`}{completesAt && ` · completes ${completesAt}`} · ₹{Number(price) || 0}
+                </div>
+              </div>
+
+              <div className="ec-card">
+                <div className="ec-card-top">
+                  <span className="ec-badge blue">Scoring rule</span>
+                  <span className="ec-card-meta">
+                    {finalIds.length} question{finalIds.length === 1 ? "" : "s"} in this exam
+                  </span>
+                </div>
+                <p className="ec-panel-desc" style={{ marginTop: "0.7rem" }}>
+                  Set how many questions students must attempt. Once they reach
+                  that number, the remaining questions stay visible but are
+                  locked. Students may review, change or clear their answers,
+                  then submit.
+                </p>
+                <div className="ec-field" style={{ marginTop: "1rem", maxWidth: "18rem" }}>
+                  <label>Questions students must attempt (N)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={finalIds.length}
+                    value={requiredCount}
+                    placeholder="0"
+                    onChange={(e) => {
+                      const n = Math.min(
+                        finalIds.length,
+                        Math.max(0, Math.floor(Number(e.target.value) || 0))
+                      );
+                      setRequiredCount(n ? String(n) : "");
+                    }}
+                  />
+                  <div className="ec-hint">
+                    {effectiveRequired > 0
+                      ? `Students must attempt ${effectiveRequired} of ${finalIds.length} questions.`
+                      : `Leave 0 to let students attempt all ${finalIds.length} questions.`}
+                  </div>
                 </div>
               </div>
 

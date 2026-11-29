@@ -19,6 +19,16 @@ import { hasPaidExam } from "@/lib/exam-purchases";
 import PhoneAuth from "../_components/PhoneAuth";
 import { fetchProfile } from "@/lib/profile";
 import { saveAttempt, hasAttemptByUid } from "@/lib/attempts";
+import {
+  normalizeRequiredQuestions,
+  scoreAttempt,
+  type ScoringResult,
+} from "@/lib/scoring";
+import {
+  questionNeedsTranslation,
+  translateQuestions,
+  type TestLanguage,
+} from "@/lib/translation";
 import { getDeviceId } from "@/lib/session";
 import { renderMathHtml, extractImageUrls } from "@/lib/render-math";
 import FormulaMarks from "../_components/FormulaMarks";
@@ -166,6 +176,10 @@ function ExamContent() {
 
   const [name, setName] = useState("");
   const [agreed, setAgreed] = useState(false);
+  const [language, setLanguage] = useState<TestLanguage>("en");
+  const [translating, setTranslating] = useState(false);
+  const [translateWarning, setTranslateWarning] = useState("");
+  const translatedCacheRef = useRef<Partial<Record<TestLanguage, Question[]>>>({});
 
   const [sessionId] = useState<string>(() => {
     if (typeof window === "undefined") return "";
@@ -176,6 +190,7 @@ function ExamContent() {
   const [runtime, setRuntime] = useState<RuntimeQuestion[]>([]);
   const totalQuestions = runtime.length;
 
+  const [scoring, setScoring] = useState<ScoringResult | null>(null);
   const [current, setCurrent] = useState(0);
   const [answers, setAnswers] = useState<(number | null)[]>([]);
   const [visited, setVisited] = useState<boolean[]>([]);
@@ -184,6 +199,7 @@ function ExamContent() {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [notYetLiveAt, setNotYetLiveAt] = useState<Date | null>(null);
   const [instructionsOpen, setInstructionsOpen] = useState(false);
+  const [limitNudge, setLimitNudge] = useState(false);
   const [focusWarnOpen, setFocusWarnOpen] = useState(false);
   const [showMobilePalette, setShowMobilePalette] = useState(false);
   const blurCountRef = useRef(0);
@@ -286,6 +302,12 @@ function ExamContent() {
   }, [code, auth]);
 
   const durationMinutes = exam ? parseMinutes(exam.duration) : 60;
+  const requiredCount = normalizeRequiredQuestions(exam?.requiredQuestions, ordered.length);
+  const bestNRule = requiredCount > 0 && requiredCount < ordered.length;
+  const attemptedCount = answers.filter((a) => a != null).length;
+  // At the cap, unanswered questions can still be viewed but not answered.
+  // Clearing an existing answer frees a slot for a different question.
+  const answersLocked = bestNRule && attemptedCount >= requiredCount;
 
   const [joinConfirmOpen, setJoinConfirmOpen] = useState(false);
   const loadRazorpay = (): Promise<void> => {
@@ -379,7 +401,7 @@ function ExamContent() {
   };
 
   const join = async () => {
-    if (!exam || !name.trim() || !agreed || ordered.length === 0) return;
+    if (!exam || !name.trim() || !agreed || ordered.length === 0 || translating) return;
     if (!sessionId) return;
     try {
       const uid = getAuthInstance().currentUser?.uid ?? "";
@@ -395,10 +417,38 @@ function ExamContent() {
     } catch {
       /* offline guards fail open */
     }
+    // Translate only what is needed: strings already in the chosen language
+    // are left untouched. Results are cached per language for this page.
+    let source = ordered;
+    const cached = translatedCacheRef.current[language];
+    if (cached) {
+      source = cached;
+    } else if (questionNeedsTranslation(ordered, language)) {
+      setTranslating(true);
+      setTranslateWarning("");
+      try {
+        const result = await translateQuestions(ordered, language);
+        source = result.questions;
+        translatedCacheRef.current[language] = source;
+        if (result.failed > 0) {
+          setTranslateWarning(
+            "Some questions could not be translated, so their original text is shown."
+          );
+        }
+      } catch {
+        source = ordered;
+        setTranslateWarning(
+          "Translation is unavailable right now — continuing with the original text."
+        );
+      } finally {
+        setTranslating(false);
+      }
+    }
+
     // Any number of students may take the same exam at the same time —
     // there is intentionally no global session lock here. (Per-device and
     // per-name duplicate-attempt guards above still apply.)
-    const rt = buildRuntime(ordered);
+    const rt = buildRuntime(source);
     runtimeRef.current = rt;
     setRuntime(rt);
     setAnswers(new Array(rt.length).fill(null));
@@ -412,48 +462,24 @@ function ExamContent() {
   };
 
   const submit = () => {
-    const rt = runtimeRef.current;
-    let score = 0;
-    let correct = 0;
-    let wrong = 0;
-    let unattempted = 0;
-    let total = 0;
-    const answerRecords = rt.map((q, i) => {
-      const a = answers[i];
-      const isCorrect = a === q.correctIndex;
-      const marks = a == null ? 0 : isCorrect ? q.marks : -q.negative;
-      total += q.marks;
-      if (a == null) {
-        unattempted++;
-      } else if (isCorrect) {
-        score += q.marks;
-        correct++;
-      } else {
-        score -= q.negative;
-        wrong++;
-      }
-      return {
-        questionId: q.id,
-        chosen: a == null ? null : a,
-        chosenOptionId: a == null ? null : q.options[a].id,
-        correctOptionId: q.options[q.correctIndex].id,
-        correct: isCorrect,
-        marks,
-      };
-    });
-    score = Math.max(0, score);
+    const result = scoreAttempt(runtimeRef.current, answers, exam?.requiredQuestions);
+    setScoring(result);
     if (exam) {
       saveAttempt({
         examId: exam.id,
         examCode: exam.code,
+        language,
         studentName: name.trim() || "Anonymous",
         sessionId,
-        score,
-        total,
-        correct,
-        wrong,
-        unattempted,
-        answers: answerRecords,
+        score: result.score,
+        total: result.total,
+        correct: result.correct,
+        wrong: result.wrong,
+        unattempted: result.unattempted,
+        requiredCount: result.required,
+        attemptedCount: result.attempted,
+        excludedCount: result.attempted - result.counted,
+        answers: result.answers,
         submittedAt: Date.now(),
       }).catch(() => {
         /* best-effort persistence */
@@ -510,6 +536,13 @@ function ExamContent() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [secondsLeft, stage]);
 
+  // Brief highlight when a student tries to answer beyond the N cap.
+  useEffect(() => {
+    if (!limitNudge) return;
+    const t = window.setTimeout(() => setLimitNudge(false), 3000);
+    return () => window.clearTimeout(t);
+  }, [limitNudge]);
+
   // Prevent background scroll when mobile palette drawer open
   useEffect(() => {
     if (typeof document === "undefined") return;
@@ -532,6 +565,12 @@ function ExamContent() {
   };
 
   const selectOption = (optIdx: number) => {
+    // Once N questions are answered, no *new* question can be attempted.
+    // The N answered ones remain editable (clicking a selected option clears it).
+    if (answersLocked && answers[current] == null) {
+      setLimitNudge(true);
+      return;
+    }
     setAnswers((a) => {
       const next = [...a];
       // NTA CBT behaviour: clicking the selected option again clears it.
@@ -664,10 +703,15 @@ function ExamContent() {
         <Lobby
           exam={exam}
           questionCount={ordered.length}
+          requiredCount={requiredCount}
           name={name}
           setName={setName}
           agreed={agreed}
           setAgreed={setAgreed}
+          language={language}
+          setLanguage={setLanguage}
+          translating={translating}
+          translateWarning={translateWarning}
           onJoin={() => setJoinConfirmOpen(true)}
         />
       )}
@@ -742,12 +786,23 @@ function ExamContent() {
                   Marking: +{currentQuestion.marks}
                   {currentQuestion.negative > 0 ? ` / \u2212${currentQuestion.negative}` : ""}
                   &nbsp;·&nbsp; MCQ (single correct)
+                  {bestNRule && ` · ${requiredCount} questions required`}
                 </span>
               </nav>
 
               {/* ---------- Main ---------- */}
               <div className="cbt-main">
                 <section className="cbt-qcol">
+                  {answersLocked && (
+                    <div
+                      className={`cbt-limit-banner${limitNudge ? " nudge" : ""}`}
+                      role="status"
+                    >
+                      {limitNudge
+                        ? `You have already attempted ${requiredCount} questions. Clear one of your answers to choose a different question, then submit.`
+                        : `You have attempted all ${requiredCount} required questions. Further answers are locked — review or clear your answers, then submit when ready.`}
+                    </div>
+                  )}
                   <div className="cbt-qhead">
                     <div className="cbt-qno">
                       Question No. {current + 1}
@@ -788,14 +843,16 @@ function ExamContent() {
                     <div className="cbt-opts">
                       {currentQuestion.options.map((opt, i) => {
                         const selected = answers[current] === i;
+                        const locked = answersLocked && answers[current] == null;
                         return (
                           <div
                             key={opt.id}
-                            className={`cbt-opt${selected ? " sel" : ""}`}
+                            className={`cbt-opt${selected ? " sel" : ""}${locked ? " locked" : ""}`}
                             onClick={() => selectOption(i)}
                             role="button"
                             tabIndex={0}
                             aria-pressed={selected}
+                            aria-disabled={locked}
                             onKeyDown={(e) => {
                               if (e.key === "Enter" || e.key === " ") selectOption(i);
                             }}
@@ -924,16 +981,17 @@ function ExamContent() {
                       {runtime.map((_, i) => {
                         const st = paletteState(i);
                         const isCurrent = i === current;
+                        const locked = answersLocked && answers[i] == null;
                         return (
                           <button
                             type="button"
                             key={i}
-                            className={`cbt-pb ${st}${isCurrent ? " cur" : ""}`}
+                            className={`cbt-pb ${st}${isCurrent ? " cur" : ""}${locked ? " locked" : ""}`}
                             onClick={() => {
                               visit(i);
                               setShowMobilePalette(false);
                             }}
-                            aria-label={`Question ${i + 1}`}
+                            aria-label={`Question ${i + 1}${locked ? " (locked — answer limit reached)" : ""}`}
                           >
                             {i + 1}
                           </button>
@@ -1018,7 +1076,7 @@ function ExamContent() {
       )}
 
       {!loading && !error && exam && stage === "result" && (
-        <SubmittedScreen exam={exam} name={name} runtime={runtime} />
+        <SubmittedScreen exam={exam} name={name} runtime={runtime} scoring={scoring} />
       )}
 
       {confirmOpen && (
@@ -1069,6 +1127,13 @@ function ExamContent() {
                   </tr>
                 </tbody>
               </table>
+              {bestNRule && (
+                <p className="cbt-modal-note">
+                  This test requires {requiredCount} answers. You have answered{" "}
+                  {statusCounts.ans + statusCounts.mkans} of {totalQuestions}. You
+                  can still change or clear an answer before submitting.
+                </p>
+              )}
               <p className="cbt-modal-warn">
                 Once submitted, you cannot return to this test.
               </p>
@@ -1168,6 +1233,14 @@ function ExamContent() {
                   question; an incorrect answer deducts the negative marks
                   shown.
                 </li>
+                {bestNRule && (
+                  <li>
+                    You must attempt {requiredCount} questions. Once you have
+                    answered {requiredCount}, the remaining questions are locked
+                    and you must submit. You may still change or clear any of
+                    your answers before submitting.
+                  </li>
+                )}
                 <li>
                   Do not refresh the page or close the tab &mdash; your progress
                   will be lost. Leaving the test window repeatedly will submit
@@ -1198,21 +1271,31 @@ function ExamContent() {
 function Lobby({
   exam,
   questionCount,
+  requiredCount,
   name,
   setName,
   agreed,
   setAgreed,
+  language,
+  setLanguage,
+  translating,
+  translateWarning,
   onJoin,
 }: {
   exam: Exam;
   questionCount: number;
+  requiredCount: number;
   name: string;
   setName: (v: string) => void;
   agreed: boolean;
   setAgreed: (v: boolean) => void;
+  language: TestLanguage;
+  setLanguage: (v: TestLanguage) => void;
+  translating: boolean;
+  translateWarning: string;
   onJoin: () => void;
 }) {
-  const canJoin = name.trim().length > 0 && agreed;
+  const canJoin = name.trim().length > 0 && agreed && !translating;
   return (
     <div className="v2-center">
       <div className="v2-lobby-card">
@@ -1237,6 +1320,13 @@ function Lobby({
             The test contains <strong>{questionCount}</strong> questions from{" "}
             <strong>{exam.subject}</strong>.
           </li>
+          {requiredCount > 0 && requiredCount < questionCount && (
+            <li>
+              You must attempt <strong>{requiredCount}</strong> questions. After
+              that, the other questions are locked — you can review, change or
+              clear your answers before submitting.
+            </li>
+          )}
           <li>
             Each correct answer carries its stated marks; wrong answers may
             deduct negative marks.
@@ -1270,8 +1360,30 @@ function Lobby({
           />
         </div>
 
+        <div className="v2-field">
+          <label className="v2-flabel" htmlFor="test-language">Question language</label>
+          <select
+            id="test-language"
+            className="v2-lang"
+            value={language}
+            onChange={(e) => setLanguage(e.target.value === "bn" ? "bn" : "en")}
+          >
+            <option value="en">English</option>
+            <option value="bn">বাংলা (Bengali)</option>
+          </select>
+          <div className="v2-lang-hint">
+            Questions not already in this language are translated before the test starts.
+          </div>
+        </div>
+
+        {translateWarning && (
+          <div className="v2-translate-note" role="status">
+            {translateWarning}
+          </div>
+        )}
+
         <button className="btn v2-join" disabled={!canJoin} onClick={onJoin}>
-          Join test
+          {translating ? "Preparing your test…" : "Join test"}
         </button>
       </div>
     </div>
@@ -1282,10 +1394,12 @@ function SubmittedScreen({
   exam,
   name,
   runtime,
+  scoring,
 }: {
   exam: Exam;
   name: string;
   runtime: RuntimeQuestion[];
+  scoring: ScoringResult | null;
 }) {
   const [pdfBusy, setPdfBusy] = useState(false);
   const [pdfError, setPdfError] = useState<string | null>(null);
@@ -1328,6 +1442,13 @@ function SubmittedScreen({
           {exam.title} have been recorded. Your result will be announced by
           your teacher — it is not shown here.
         </p>
+
+        {scoring && scoring.required > 0 && scoring.required < runtime.length && (
+          <div className="v2-submitted-note">
+            This test required {scoring.required} attempted questions. You
+            attempted {scoring.attempted} of {runtime.length}.
+          </div>
+        )}
 
         <div className="v2-submitted-note">
           You can download a PDF copy of the question paper you just attempted
@@ -1492,7 +1613,7 @@ const CSS = `
     color: var(--color-muted);
     margin-bottom: 0.4rem;
   }
-  .v2-name {
+  .v2-name, .v2-lang {
     width: 100%;
     background: var(--color-paper-2);
     border: 1.5px solid transparent;
@@ -1505,7 +1626,16 @@ const CSS = `
     transition: border-color var(--dur-micro), background var(--dur-micro);
   }
   .v2-name::placeholder { color: var(--color-faint); }
-  .v2-name:focus { background: var(--color-paper); border-color: var(--color-accent-2); }
+  .v2-name:focus, .v2-lang:focus { background: var(--color-paper); border-color: var(--color-accent-2); }
+  .v2-lang { cursor: pointer; }
+  .v2-lang-hint {
+    font-size: 0.72rem; line-height: 1.5; color: var(--color-muted); margin-top: 0.35rem;
+  }
+  .v2-translate-note {
+    font-size: 0.78rem; line-height: 1.5; color: var(--color-ink-2);
+    background: var(--color-tint-pear); border: 1px solid var(--color-rule);
+    border-radius: var(--radius-input); padding: 0.6rem 0.75rem; margin-bottom: 1rem;
+  }
 
   .v2-join { width: 100%; }
   .v2-join:disabled { opacity: 0.5; cursor: not-allowed; }
@@ -1697,6 +1827,21 @@ const CSS = `
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  .cbt-limit-banner {
+    margin: 10px 16px 0;
+    padding: 8px 12px;
+    border: 1px solid #f0d79a;
+    background: #fff8e8;
+    color: #785613;
+    border-radius: 6px;
+    font-size: 12px;
+    line-height: 1.45;
+  }
+  .cbt-limit-banner.nudge {
+    border-color: #d99a2b;
+    background: #fff0cf;
+    color: #6d4404;
+  }
 
   /* ---------- Main layout ---------- */
   .cbt-main {
@@ -1794,6 +1939,8 @@ const CSS = `
   .cbt-opt:hover { border-color: #93b4f3; background: #f6f9ff; }
   .cbt-opt:focus-visible { outline: 2px solid var(--cbt-blue); outline-offset: 1px; }
   .cbt-opt.sel { border-color: var(--cbt-blue); background: #e8f0fe; box-shadow: 0 0 0 1px var(--cbt-blue) inset; }
+  .cbt-opt.locked { opacity: 0.5; cursor: not-allowed; }
+  .cbt-opt.locked:hover { border-color: #d7dee9; background: #fff; }
   .cbt-opt:active { background: #eef3fd; }
   .cbt-radio {
     width: 18px;
@@ -2005,6 +2152,7 @@ const CSS = `
   }
   .cbt-pb:active { transform: scale(0.92); }
   .cbt-pb.un { background: var(--cbt-un); }
+  .cbt-pb.locked { opacity: 0.5; cursor: not-allowed; }
   .cbt-pb.no { background: var(--cbt-no); }
   .cbt-pb.ans { background: var(--cbt-ans); }
   .cbt-pb.mk { background: var(--cbt-mk); }

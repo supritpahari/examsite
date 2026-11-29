@@ -465,7 +465,9 @@ export default function AdminDashboard() {
     );
     io.observe(el);
     return () => io.disconnect();
-  }, [qHasMore, qLoadingMore, pagedQuestions.length]);
+    // `active` matters: the sentinel only exists while the Questions tab is
+    // mounted, so the observer must be (re)attached when that tab opens.
+  }, [active, qHasMore, qLoadingMore, pagedQuestions.length]);
 
 
   if (checking || !authed) {
@@ -658,6 +660,18 @@ export default function AdminDashboard() {
 
             <div ref={qSentinelRef} aria-hidden="true" style={{ height: 1 }} />
 
+            {qHasMore && !qLoadingMore && (
+              <div style={{ textAlign: "center", padding: "1rem 0" }}>
+                <button
+                  type="button"
+                  className="ad-q-clear"
+                  onClick={() => setQVisibleCount((c) => c + 20)}
+                >
+                  Load more questions ({visibleQuestions.length - pagedQuestions.length} remaining)
+                </button>
+              </div>
+            )}
+
             {!qHasMore && visibleQuestions.length > 20 && (
               <div className="ad-list-end">— End of the list —</div>
             )}
@@ -725,6 +739,7 @@ export default function AdminDashboard() {
       {examModalOpen && (
         <NewExamModal
           exam={editingExam}
+          questionCount={editingExam ? examQuestionMap[editingExam.id]?.length ?? 0 : 0}
           onClose={() => setExamModalOpen(false)}
           onSave={async (exam) => {
             if (editingExam) {
@@ -761,12 +776,18 @@ export default function AdminDashboard() {
           questions={questions}
           initialIds={addQuestionsInitial}
           onClose={() => setAddQuestionsExam(null)}
-          onSave={async (questionIds, marksMap, negativeMap) => {
+          onSave={async (questionIds, marksMap, negativeMap, requiredQuestions) => {
             await setExamQuestions(addQuestionsExam.id, questionIds, marksMap, negativeMap);
+            await updateExam(addQuestionsExam.id, { requiredQuestions });
             setExamQuestionMap((prev) => ({
               ...prev,
               [addQuestionsExam.id]: questionIds,
             }));
+            setExams((prev) =>
+              prev.map((e) =>
+                e.id === addQuestionsExam.id ? { ...e, requiredQuestions } : e
+              )
+            );
             setAddQuestionsExam(null);
           }}
         />
@@ -1688,6 +1709,11 @@ function ExamsPanel({
                   </div>
                   <div className="ad-exam-chips">
                     <span className="ad-chip"><ExamIcon name="file" size={12} /><strong>{count}</strong> Questions</span>
+                    {exam.requiredQuestions > 0 && count > 0 && (
+                      <span className="ad-chip">
+                        <strong>{Math.min(exam.requiredQuestions, count)}</strong> required
+                      </span>
+                    )}
                     <span className="ad-chip"><strong>{stats.attempts}</strong> Attempted</span>
                     <span className="ad-chip"><strong>{stats.attempts ? `${stats.avg}%` : "—"}</strong> Avg</span>
                   </div>
@@ -2062,6 +2088,13 @@ function ExamAttempts({
               </button>
               {open && (
                 <div className="ad-attempt-detail">
+                  {a.requiredCount != null && a.requiredCount > 0 && (
+                    <div className="ad-attempt-note">
+                      Rule: {Math.min(a.requiredCount, a.answers.length)} questions
+                      required out of {a.answers.length} · {a.attemptedCount ?? 0} attempted
+                      {a.excludedCount ? ` · ${a.excludedCount} not counted` : ""}
+                    </div>
+                  )}
                   <ol className="ad-attempt-qlist">
                     {a.answers.map((ans, qi) => {
                       const q = bankById.get(ans.questionId);
@@ -2071,13 +2104,26 @@ function ExamAttempts({
                       const correct = ans.correctOptionId
                         ? q?.options.find((o) => o.id === ans.correctOptionId)?.text ?? "—"
                         : "—";
-                      const status = ans.chosen == null ? "skip" : ans.correct ? "ok" : "bad";
+                      const counted = ans.counted !== false;
+                      const status = !counted
+                        ? "excluded"
+                        : ans.chosen == null
+                        ? "skip"
+                        : ans.correct
+                        ? "ok"
+                        : "bad";
                       return (
                         <li className={`ad-attempt-q ${status}`} key={ans.questionId + "-" + qi}>
                           <div className="ad-aq-head">
                             <span className="ad-aq-num">Q. {qi + 1}</span>
                             <span className={`ad-aq-tag ${status}`}>
-                              {status === "ok" ? "Correct" : status === "bad" ? "Wrong" : "Unattempted"}
+                              {status === "excluded"
+                                ? "Not counted"
+                                : status === "ok"
+                                ? "Correct"
+                                : status === "bad"
+                                ? "Wrong"
+                                : "Unattempted"}
                             </span>
                             <span className="ad-aq-marks">
                               {ans.marks > 0 ? `+${ans.marks}` : ans.marks < 0 ? `${ans.marks}` : "0"}
@@ -2112,10 +2158,12 @@ function ExamAttempts({
 
 function NewExamModal({
   exam,
+  questionCount,
   onClose,
   onSave,
 }: {
   exam?: AdminExam | null;
+  questionCount: number;
   onClose: () => void;
   onSave: (exam: AdminExam) => void;
 }) {
@@ -2125,6 +2173,9 @@ function NewExamModal({
   );
   const [status, setStatus] = useState<AdminExam["status"]>(exam?.status ?? "draft");
   const [price, setPrice] = useState(exam ? String(exam.price ?? 0) : "");
+  const [required, setRequired] = useState(
+    exam ? String(Math.max(0, Math.floor(Number(exam.requiredQuestions) || 0))) : "0"
+  );
   const [takenOn, setTakenOn] = useState(
     exam && exam.takenOn !== "—" ? toIsoLocal(exam.takenOn) : ""
   );
@@ -2165,6 +2216,10 @@ function NewExamModal({
       attempts: exam?.attempts ?? 0,
       avgScore: exam?.avgScore ?? 0,
       duration: `${duration || "0"} min`,
+      requiredQuestions: Math.min(
+        questionCount || Number.MAX_SAFE_INTEGER,
+        Math.max(0, Math.floor(Number(required) || 0))
+      ),
     });
   };
 
@@ -2198,6 +2253,22 @@ function NewExamModal({
         <div className="ad-field" style={{ marginBottom: 16 }}>
           <label>Duration</label>
           <Stepper label="" value={duration} onChange={setDuration} step={5} min={5} />
+        </div>
+
+        <div className="ad-field" style={{ marginBottom: 16 }}>
+          <label>Questions students must attempt (N)</label>
+          <input
+            type="number"
+            min={0}
+            max={questionCount || undefined}
+            value={required}
+            onChange={(e) => setRequired(e.target.value)}
+          />
+          <div className="ad-hint">
+            After N answers, the remaining questions are locked; students can
+            still edit their answers before submitting. 0 = no limit
+            {questionCount > 0 ? ` (up to ${questionCount}).` : "."}
+          </div>
         </div>
 
         <div className="ad-field" style={{ marginBottom: 16 }}>
@@ -2362,7 +2433,8 @@ function AddQuestionsDialog({
   onSave: (
     questionIds: string[],
     marksMap: Record<string, number>,
-    negativeMap: Record<string, number>
+    negativeMap: Record<string, number>,
+    requiredQuestions: number
   ) => void;
 }) {
   const [mode, setMode] = useState<"chapter" | "choose">("chapter");
@@ -2370,6 +2442,9 @@ function AddQuestionsDialog({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set(initialIds));
   const [marksMap, setMarksMap] = useState<Record<string, number>>({});
   const [negativeMap, setNegativeMap] = useState<Record<string, number>>({});
+  const [required, setRequired] = useState(
+    String(Math.max(0, Math.floor(Number(exam.requiredQuestions) || 0)))
+  );
   const [search, setSearch] = useState("");
 
   const chapters = Array.from(
@@ -2445,6 +2520,10 @@ function AddQuestionsDialog({
     .filter((c) => selectedChapters.has(c))
     .flatMap(chapterQuestionIds);
   const finalIds = Array.from(new Set([...chapterIds, ...selectedIds]));
+  const effectiveRequired = Math.min(
+    finalIds.length,
+    Math.max(0, Math.floor(Number(required) || 0))
+  );
 
   const filtered = questions.filter((q) =>
     q.prompt.toLowerCase().includes(search.trim().toLowerCase())
@@ -2590,11 +2669,27 @@ function AddQuestionsDialog({
           </div>
         )}
 
+        <div className="ad-field" style={{ marginTop: 22 }}>
+          <label>Questions students must attempt (N)</label>
+          <input
+            type="number"
+            min={0}
+            max={finalIds.length}
+            value={required}
+            onChange={(e) => setRequired(e.target.value)}
+          />
+          <div className="ad-hint">
+            After N answers, the remaining questions are locked; students can
+            still edit their answers before submitting. 0 = no limit (all{" "}
+            {finalIds.length} questions).
+          </div>
+        </div>
+
         <div className="ad-modal-foot">
           <button className="ad-set-btn ghost" onClick={onClose}>Skip for now</button>
           <button
             className="ad-submit ad-submit-inline"
-            onClick={() => onSave(finalIds, marksMap, negativeMap)}
+            onClick={() => onSave(finalIds, marksMap, negativeMap, effectiveRequired)}
           >
             {finalIds.length ? `Save ${finalIds.length} Question${finalIds.length === 1 ? "" : "s"}` : "Save Exam"}
           </button>

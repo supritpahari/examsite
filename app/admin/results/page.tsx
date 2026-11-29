@@ -137,6 +137,12 @@ function AdminExamResults() {
                   <span>{exam.duration}</span>
                   <span>·</span>
                   <span>{STATUS_LABEL[exam.status] ?? exam.status}</span>
+                  {exam.requiredQuestions > 0 && (
+                    <>
+                      <span>·</span>
+                      <span>{exam.requiredQuestions} questions required</span>
+                    </>
+                  )}
                   {exam.status !== "draft" && (
                     <>
                       <span>·</span>
@@ -200,6 +206,11 @@ function AdminExamResults() {
                           <span className="adr-tag ok" style={{display:"inline-flex",alignItems:"center",gap:"0.3em"}}>{a.correct}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 12.5l5 5L20 6.5" /></svg></span>
                           <span className="adr-tag bad">{a.wrong}✗</span>
                           <span className="adr-tag skip">{a.unattempted}–</span>
+                          {a.excludedCount ? (
+                            <span className="adr-tag nc" title="Answered but outside the required set (legacy attempt)">
+                              {a.excludedCount} ignored
+                            </span>
+                          ) : null}
                         </span>
                         <span className="adr-when">{when}</span>
                         <span className="adr-go">Analysis →</span>
@@ -311,6 +322,7 @@ const CSS = `
   .adr-tag.ok { background: var(--color-mint-deep); }
   .adr-tag.bad { background: var(--color-danger); }
   .adr-tag.skip { background: var(--color-faint); color: var(--color-ink); }
+  .adr-tag.nc { background: var(--color-paper-2); color: var(--color-muted); border: 1px solid var(--color-rule); }
   .adr-when {
     font-family: var(--font-mono); font-size: 10.5px; color: var(--color-muted);
     letter-spacing: 0.02em;

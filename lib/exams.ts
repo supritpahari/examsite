@@ -26,6 +26,8 @@ export interface Exam {
   attempts: number;
   avgScore: number;
   duration: string;
+  /** How many questions a student must attempt. 0 = no cap. */
+  requiredQuestions: number;
   createdAt?: unknown;
 }
 
@@ -121,6 +123,7 @@ function fromDoc(d: QueryDocumentSnapshot): Exam {
     attempts: Number(data.attempts) || 0,
     avgScore: Number(data.avgScore) || 0,
     duration: asString(data.duration, "—"),
+    requiredQuestions: Math.max(0, Math.floor(Number(data.requiredQuestions) || 0)),
     createdAt: data.createdAt,
   };
 }
@@ -159,6 +162,7 @@ export async function addExam(
     attempts: exam.attempts,
     avgScore: exam.avgScore,
     duration: exam.duration,
+    requiredQuestions: Math.max(0, Math.floor(Number(exam.requiredQuestions) || 0)),
     createdAt: serverTimestamp(),
   };
   const ref = await addDoc(collection(db, COLLECTION), data);

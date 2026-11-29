@@ -20,12 +20,16 @@ export interface AttemptAnswer {
   correctOptionId: string;
   correct: boolean;
   marks: number;
+  /** False when this answer was outside the best-N set and did not affect the score. */
+  counted?: boolean;
 }
 
 export interface Attempt {
   id: string;
   examId: string;
   examCode: string;
+  /** Language chosen by the student when joining the test. */
+  language?: "en" | "bn";
   studentName: string;
   sessionId: string;
   uid?: string;
@@ -34,6 +38,12 @@ export interface Attempt {
   correct: number;
   wrong: number;
   unattempted: number;
+  /** Number of questions the exam requires a student to attempt. */
+  requiredCount?: number;
+  /** Number of questions the student actually answered. */
+  attemptedCount?: number;
+  /** Answers outside the required set (legacy attempts with more than N answers). */
+  excludedCount?: number;
   answers: AttemptAnswer[];
   startedAt?: number;
   submittedAt: number;
@@ -48,6 +58,7 @@ function fromDoc(d: QueryDocumentSnapshot): Attempt {
     id: d.id,
     examId: data.examId ?? "",
     examCode: data.examCode ?? "",
+    language: data.language === "bn" || data.language === "en" ? data.language : undefined,
     studentName: data.studentName ?? "Anonymous",
     sessionId: data.sessionId ?? "",
     uid: typeof data.uid === "string" ? data.uid : undefined,
@@ -56,7 +67,15 @@ function fromDoc(d: QueryDocumentSnapshot): Attempt {
     correct: data.correct ?? 0,
     wrong: data.wrong ?? 0,
     unattempted: data.unattempted ?? 0,
-    answers: Array.isArray(data.answers) ? (data.answers as AttemptAnswer[]) : [],
+    requiredCount: typeof data.requiredCount === "number" ? data.requiredCount : undefined,
+    attemptedCount: typeof data.attemptedCount === "number" ? data.attemptedCount : undefined,
+    excludedCount: typeof data.excludedCount === "number" ? data.excludedCount : undefined,
+    answers: Array.isArray(data.answers)
+      ? (data.answers as AttemptAnswer[]).map((a) => ({
+          ...a,
+          counted: a.counted !== false,
+        }))
+      : [],
     startedAt: data.startedAt,
     submittedAt: data.submittedAt ?? 0,
     createdAt: data.createdAt,
@@ -71,6 +90,7 @@ export async function saveAttempt(
   const data: Record<string, unknown> = {
     examId: attempt.examId,
     examCode: attempt.examCode,
+    language: attempt.language ?? "en",
     studentName: attempt.studentName,
     sessionId: attempt.sessionId,
     uid,
@@ -79,6 +99,9 @@ export async function saveAttempt(
     correct: attempt.correct,
     wrong: attempt.wrong,
     unattempted: attempt.unattempted,
+    requiredCount: attempt.requiredCount ?? null,
+    attemptedCount: attempt.attemptedCount ?? null,
+    excludedCount: attempt.excludedCount ?? null,
     answers: attempt.answers,
     startedAt: attempt.startedAt ?? null,
     submittedAt: attempt.submittedAt,
