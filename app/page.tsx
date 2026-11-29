@@ -9,6 +9,7 @@ import Image from "next/image";
 import FormulaMarks from "./_components/FormulaMarks";
 import { onAuthState } from "@/lib/firebase/client";
 import PhoneAuth from "./_components/PhoneAuth";
+import BuildInfo from "./_components/BuildInfo";
 
 export default function Home() {
   const [code, setCode] = useState("");
@@ -469,6 +470,9 @@ export default function Home() {
             </a>
             <a href="https://teamobliq.in" target="_blank" rel="noopener noreferrer">Team Obliq.</a>
           </nav>
+        </div>
+        <div style={{ maxWidth: "var(--page-max)", margin: "0 auto", padding: "0 var(--page-gutter) var(--space-md)", textAlign: "center" }}>
+          <BuildInfo />
         </div>
       </footer>
 

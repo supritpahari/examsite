@@ -8,6 +8,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { onAuthState, getAuthInstance } from "@/lib/firebase/client";
 import PhoneAuth from "../_components/PhoneAuth";
+import BuildInfo from "../_components/BuildInfo";
 import FormulaMarks from "../_components/FormulaMarks";
 import { fetchProfile, saveProfile } from "@/lib/profile";
 import { fetchPurchasesByUid, fetchCourseGradesFromApi } from "@/lib/courses";
@@ -455,6 +456,7 @@ export default function AccountPage() {
       <footer className="ac-foot">
         <span>World of Physics</span>
         <span>For practice only · Not affiliated with NTA</span>
+        <BuildInfo />
       </footer>
     </div>
   );

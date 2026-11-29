@@ -256,3 +256,17 @@
   .confirm-foot { flex-direction: column-reverse; }
   .confirm-foot .btn { width: 100%; }
 }
+
+/* Build badge shown in public footers */
+.build-info {
+  display: inline-flex; align-items: center; gap: 0.4rem; flex-wrap: wrap;
+  font-family: var(--font-mono); font-size: 0.62rem; letter-spacing: 0.04em;
+  text-transform: none; color: var(--color-muted); line-height: 1.5;
+}
+.build-info b { color: var(--color-ink-2); font-weight: 600; }
+.build-info-sep { color: var(--color-faint); }
+.build-info-refresh {
+  background: transparent; border: 0; padding: 0; font: inherit; cursor: pointer;
+  color: var(--color-accent-2-deep); text-decoration: underline; text-underline-offset: 2px;
+}
+.build-info-refresh:hover { color: var(--color-accent); }

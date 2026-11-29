@@ -16,6 +16,7 @@ import { getAuthInstance, onAuthState } from "@/lib/firebase/client";
 import { getIdToken, type User } from "firebase/auth";
 import FormulaMarks from "../_components/FormulaMarks";
 import PhoneAuth from "../_components/PhoneAuth";
+import BuildInfo from "../_components/BuildInfo";
 import Image from "next/image";
 import {
   addToCart,
@@ -1153,6 +1154,7 @@ export default function CoursePage() {
         <footer className="co-foot">
           <span>World of Physics</span>
           <span>For practice only · Not affiliated with NTA</span>
+          <BuildInfo />
         </footer>
       )}
 
