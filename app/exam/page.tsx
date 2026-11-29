@@ -609,7 +609,7 @@ function ExamContent() {
   useEffect(() => {
     if (stage !== "test" || runtime.length === 0) return;
     const q = runtime[current];
-    if (!q || !questionNeedsTranslation(q, language)) return;
+    if (!q || !questionNeedsTranslation([q], language)) return;
     if (translatedQuestions[q.id] || pendingTranslationsRef.current.has(q.id)) return;
 
     let active = true;
