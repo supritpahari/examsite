@@ -317,7 +317,10 @@
 .ad-qmarks-head { font-family: var(--font-mono); font-size: 0.58rem; font-weight: 500; text-transform: uppercase; letter-spacing: 0.18em; color: var(--color-muted); border-bottom: 1px solid var(--color-rule); background: var(--color-paper-2); padding: 0.55rem 0.85rem; }
 .ad-qmarks-list { max-height: 32vh; overflow-y: auto; padding: 0.6rem 0.85rem; display: flex; flex-direction: column; gap: 0.45rem; }
 .ad-qmarks-row { display: flex; align-items: center; gap: 0.65rem; }
-.ad-qmarks-num { flex: 0 0 auto; width: 24px; height: 24px; border: 1px solid var(--color-rule-2); background: var(--color-paper-2); border-radius: 6px; display: grid; place-items: center; font-family: var(--font-mono); font-size: 0.68rem; color: var(--color-ink-2); }
+.ad-qmarks-num { flex: 0 0 auto; width: 24px; height: 24px; padding: 0; border: 1px solid var(--color-rule-2); background: var(--color-paper-2); border-radius: 6px; display: grid; place-items: center; font-family: var(--font-mono); font-size: 0.68rem; color: var(--color-ink-2); cursor: pointer; transition: background var(--dur-micro), border-color var(--dur-micro), color var(--dur-micro); }
+.ad-qmarks-num:hover:not(:disabled) { border-color: var(--color-mint); color: var(--color-mint-deep); }
+.ad-qmarks-num.on { background: var(--color-mint-deep); border-color: var(--color-mint-deep); color: var(--color-on-accent-3); }
+.ad-qmarks-num:disabled { cursor: default; opacity: 0.7; }
 .ad-qmarks-prompt { flex: 1; min-width: 0; font-size: 0.85rem; }
 .ad-qmarks-input { flex: 0 0 auto; display: flex; flex-direction: column; gap: 0.1rem; align-items: flex-end; }
 .ad-qmarks-input span { font-family: var(--font-mono); font-size: 0.5rem; color: var(--color-muted); text-transform: uppercase; letter-spacing: 0.14em; }

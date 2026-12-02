@@ -57,15 +57,27 @@ export function normalizeRequiredQuestions(
 export function scoreAttempt(
   questions: ScoringQuestion[],
   answers: (number | null)[],
-  requiredQuestions: number | undefined | null
+  requiredQuestions: number | undefined | null,
+  requiredIds?: string[]
 ): ScoringResult {
-  const required = normalizeRequiredQuestions(requiredQuestions, questions.length);
+  // When an exam pins a fixed set of compulsory questions, only those count.
+  // A blank compulsory answer is penalised by its negative marks.
+  const ids = new Set<string>(Array.isArray(requiredIds) ? requiredIds : []);
+  const requiredIndexes = ids.size > 0
+    ? questions.map((q, i) => (ids.has(q.id) ? i : -1)).filter((i) => i >= 0)
+    : [];
+  const hasSpecific = requiredIndexes.length > 0;
+  const required = hasSpecific
+    ? requiredIndexes.length
+    : normalizeRequiredQuestions(requiredQuestions, questions.length);
 
-  const total = questions
-    .map((q) => Math.max(0, q.marks))
-    .sort((a, b) => b - a)
-    .slice(0, required)
-    .reduce((sum, marks) => sum + marks, 0);
+  const total = hasSpecific
+    ? requiredIndexes.reduce((sum, i) => sum + Math.max(0, questions[i].marks), 0)
+    : questions
+        .map((q) => Math.max(0, q.marks))
+        .sort((a, b) => b - a)
+        .slice(0, required)
+        .reduce((sum, marks) => sum + marks, 0);
 
   const rows = questions.map((q, index) => {
     const chosen = answers[index] ?? null;
@@ -89,13 +101,15 @@ export function scoreAttempt(
     };
   });
 
-  const countedIndexes = new Set(
-    rows
-      .filter((row) => row.attempted)
-      .sort((a, b) => b.contribution - a.contribution || a.index - b.index)
-      .slice(0, required)
-      .map((row) => row.index)
-  );
+  const countedIndexes = hasSpecific
+    ? new Set(requiredIndexes)
+    : new Set(
+        rows
+          .filter((row) => row.attempted)
+          .sort((a, b) => b.contribution - a.contribution || a.index - b.index)
+          .slice(0, required)
+          .map((row) => row.index)
+      );
 
   let score = 0;
   let correct = 0;
@@ -109,10 +123,20 @@ export function scoreAttempt(
 
     const counted = countedIndexes.has(row.index);
     row.answer.counted = counted;
-    row.answer.marks = counted ? row.contribution : 0;
-    if (!counted) continue;
+    if (!counted) {
+      row.answer.marks = 0;
+      continue;
+    }
 
-    score += row.contribution;
+    // Skipping a compulsory question is a wrong answer, not a silent zero.
+    const contribution =
+      hasSpecific && !row.attempted
+        ? -Math.max(0, questions[row.index].negative)
+        : row.contribution;
+    row.answer.marks = contribution;
+    if (hasSpecific && !row.attempted) row.answer.correct = false;
+
+    score += contribution;
     if (row.answer.correct) correct++;
     else wrong++;
   }

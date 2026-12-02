@@ -776,16 +776,18 @@ export default function AdminDashboard() {
           questions={questions}
           initialIds={addQuestionsInitial}
           onClose={() => setAddQuestionsExam(null)}
-          onSave={async (questionIds, marksMap, negativeMap, requiredQuestions) => {
+          onSave={async (questionIds, marksMap, negativeMap, requiredQuestions, requiredQuestionIds) => {
             await setExamQuestions(addQuestionsExam.id, questionIds, marksMap, negativeMap);
-            await updateExam(addQuestionsExam.id, { requiredQuestions });
+            await updateExam(addQuestionsExam.id, { requiredQuestions, requiredQuestionIds });
             setExamQuestionMap((prev) => ({
               ...prev,
               [addQuestionsExam.id]: questionIds,
             }));
             setExams((prev) =>
               prev.map((e) =>
-                e.id === addQuestionsExam.id ? { ...e, requiredQuestions } : e
+                e.id === addQuestionsExam.id
+                  ? { ...e, requiredQuestions, requiredQuestionIds }
+                  : e
               )
             );
             setAddQuestionsExam(null);
@@ -2433,7 +2435,8 @@ function AddQuestionsDialog({
     questionIds: string[],
     marksMap: Record<string, number>,
     negativeMap: Record<string, number>,
-    requiredQuestions: number
+    requiredQuestions: number,
+    requiredQuestionIds: string[]
   ) => void;
 }) {
   const [mode, setMode] = useState<"chapter" | "choose">("chapter");
@@ -2443,6 +2446,9 @@ function AddQuestionsDialog({
   const [negativeMap, setNegativeMap] = useState<Record<string, number>>({});
   const [required, setRequired] = useState(
     String(Math.max(0, Math.floor(Number(exam.requiredQuestions) || 0)))
+  );
+  const [requiredIds, setRequiredIds] = useState<Set<string>>(
+    new Set(exam.requiredQuestionIds ?? [])
   );
   const [search, setSearch] = useState("");
 
@@ -2523,6 +2529,14 @@ function AddQuestionsDialog({
     finalIds.length,
     Math.max(0, Math.floor(Number(required) || 0))
   );
+
+  const toggleRequired = (id: string) =>
+    setRequiredIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else if (next.size < effectiveRequired) next.add(id);
+      return next;
+    });
 
   const filtered = questions.filter((q) =>
     q.prompt.toLowerCase().includes(search.trim().toLowerCase())
@@ -2629,7 +2643,28 @@ function AddQuestionsDialog({
                 const q = questions.find((x) => x.id === id);
                 return (
                   <div className="ad-qmarks-row" key={id}>
-                    <span className="ad-qmarks-num">{i + 1}</span>
+                    <button
+                      type="button"
+                      className={`ad-qmarks-num${requiredIds.has(id) ? " on" : ""}`}
+                      disabled={
+                        effectiveRequired === 0 ||
+                        (!requiredIds.has(id) && requiredIds.size >= effectiveRequired)
+                      }
+                      onClick={() => toggleRequired(id)}
+                      title={
+                        effectiveRequired === 0
+                          ? "Enter N below to mark compulsory questions"
+                          : requiredIds.has(id)
+                          ? "Remove from compulsory questions"
+                          : `Mark as compulsory (${requiredIds.size}/${effectiveRequired})`
+                      }
+                    >
+                      {requiredIds.has(id) ? (
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 12.5l5 5L20 6.5" /></svg>
+                      ) : (
+                        i + 1
+                      )}
+                    </button>
                     <span className="ad-qmarks-prompt">
                       {q ? <MathPreview text={q.prompt} compact /> : "…"}
                     </span>
@@ -2675,12 +2710,17 @@ function AddQuestionsDialog({
             min={0}
             max={finalIds.length}
             value={required}
-            onChange={(e) => setRequired(e.target.value)}
+            onChange={(e) => {
+              setRequired(e.target.value);
+              const n = Math.min(finalIds.length, Math.max(0, Math.floor(Number(e.target.value) || 0)));
+              setRequiredIds((prev) => new Set(Array.from(prev).slice(0, n)));
+            }}
           />
           <div className="ad-hint">
-            After N answers, the remaining questions are locked; students can
-            still edit their answers before submitting. 0 = no limit (all{" "}
-            {finalIds.length} questions).
+            Click a question number above to mark it compulsory (max N). Students
+            must answer every compulsory question; skipping one deducts its
+            negative marks. Optional questions do not affect the score. 0 = all{" "}
+            {finalIds.length} questions count.
           </div>
         </div>
 
@@ -2688,7 +2728,15 @@ function AddQuestionsDialog({
           <button className="ad-set-btn ghost" onClick={onClose}>Skip for now</button>
           <button
             className="ad-submit ad-submit-inline"
-            onClick={() => onSave(finalIds, marksMap, negativeMap, effectiveRequired)}
+            onClick={() =>
+              onSave(
+                finalIds,
+                marksMap,
+                negativeMap,
+                effectiveRequired,
+                Array.from(requiredIds).filter((id) => finalIds.includes(id)).slice(0, effectiveRequired)
+              )
+            }
           >
             {finalIds.length ? `Save ${finalIds.length} Question${finalIds.length === 1 ? "" : "s"}` : "Save Exam"}
           </button>

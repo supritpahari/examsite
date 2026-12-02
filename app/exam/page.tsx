@@ -208,6 +208,8 @@ function ExamContent() {
   const [notYetLiveAt, setNotYetLiveAt] = useState<Date | null>(null);
   const [instructionsOpen, setInstructionsOpen] = useState(false);
   const [limitNudge, setLimitNudge] = useState(false);
+  const [skipWarn, setSkipWarn] = useState<{ index: number; next: () => void } | null>(null);
+  const [submitWarnOpen, setSubmitWarnOpen] = useState(false);
   const [focusWarnOpen, setFocusWarnOpen] = useState(false);
   const [showMobilePalette, setShowMobilePalette] = useState(false);
   const blurCountRef = useRef(0);
@@ -310,12 +312,25 @@ function ExamContent() {
   }, [code, auth]);
 
   const durationMinutes = exam ? parseMinutes(exam.duration) : 60;
+  const requiredIds = useMemo(() => exam?.requiredQuestionIds ?? [], [exam]);
   const requiredCount = normalizeRequiredQuestions(exam?.requiredQuestions, ordered.length);
   const bestNRule = requiredCount > 0 && requiredCount < ordered.length;
   const attemptedCount = answers.filter((a) => a != null).length;
+  const requiredIndexSet = useMemo(() => {
+    const ids = new Set(requiredIds);
+    const set = new Set<number>();
+    runtime.forEach((q, i) => {
+      if (ids.has(q.id)) set.add(i);
+    });
+    return set;
+  }, [requiredIds, runtime]);
+  const hasSpecificRequired = requiredIds.length > 0 && requiredIndexSet.size > 0;
   // At the cap, unanswered questions can still be viewed but not answered.
   // Clearing an existing answer frees a slot for a different question.
-  const answersLocked = bestNRule && attemptedCount >= requiredCount;
+  const answersLocked = !hasSpecificRequired && bestNRule && attemptedCount >= requiredCount;
+  const requiredAnswered = Array.from(requiredIndexSet).filter((i) => answers[i] != null).length;
+  const unansweredRequired = requiredIndexSet.size - requiredAnswered;
+  const hasRules = bestNRule || hasSpecificRequired;
 
   const [joinConfirmOpen, setJoinConfirmOpen] = useState(false);
   const loadRazorpay = (): Promise<void> => {
@@ -443,7 +458,7 @@ function ExamContent() {
   };
 
   const submit = () => {
-    const result = scoreAttempt(runtimeRef.current, answers, exam?.requiredQuestions);
+    const result = scoreAttempt(runtimeRef.current, answers, exam?.requiredQuestions, requiredIds);
     setScoring(result);
     if (exam) {
       saveAttempt({
@@ -536,7 +551,7 @@ function ExamContent() {
     }
   }, [showMobilePalette]);
 
-  const visit = (idx: number) => {
+  const goTo = (idx: number) => {
     setVisited((v) => {
       const next = [...v];
       next[idx] = true;
@@ -545,6 +560,17 @@ function ExamContent() {
     setCurrent(idx);
   };
 
+  /** Leaving a blank compulsory question needs an explicit acknowledgement. */
+  const guardSkip = (idx: number, next: () => void) => {
+    if (hasSpecificRequired && requiredIndexSet.has(idx) && answers[idx] == null) {
+      setSkipWarn({ index: idx, next });
+    } else {
+      next();
+    }
+  };
+
+  const visit = (idx: number) => guardSkip(current, () => goTo(idx));
+
   const selectOption = (optIdx: number) => {
     // Once N questions are answered, no *new* question can be attempted.
     // The N answered ones remain editable (clicking a selected option clears it).
@@ -552,41 +578,64 @@ function ExamContent() {
       setLimitNudge(true);
       return;
     }
-    setAnswers((a) => {
-      const next = [...a];
-      // NTA CBT behaviour: clicking the selected option again clears it.
-      next[current] = next[current] === optIdx ? null : optIdx;
-      return next;
-    });
-    setVisited((v) => {
-      if (v[current]) return v;
-      const next = [...v];
-      next[current] = true;
-      return next;
-    });
+    const apply = () => {
+      setAnswers((a) => {
+        const next = [...a];
+        // NTA CBT behaviour: clicking the selected option again clears it.
+        next[current] = next[current] === optIdx ? null : optIdx;
+        return next;
+      });
+      setVisited((v) => {
+        if (v[current]) return v;
+        const next = [...v];
+        next[current] = true;
+        return next;
+      });
+    };
+    if (hasSpecificRequired && requiredIndexSet.has(current) && answers[current] === optIdx) {
+      setSkipWarn({ index: current, next: apply });
+    } else {
+      apply();
+    }
   };
 
   const clearResponse = () => {
-    setAnswers((a) => {
-      const next = [...a];
-      next[current] = null;
-      return next;
-    });
+    const apply = () =>
+      setAnswers((a) => {
+        const next = [...a];
+        next[current] = null;
+        return next;
+      });
+    if (hasSpecificRequired && requiredIndexSet.has(current) && answers[current] != null) {
+      setSkipWarn({ index: current, next: apply });
+    } else {
+      apply();
+    }
   };
 
   const markAndNext = () => {
-    setMarked((m) => {
-      const next = [...m];
-      next[current] = !next[current];
-      return next;
-    });
-    if (current < totalQuestions - 1) visit(current + 1);
+    const next = () => {
+      setMarked((m) => {
+        const updated = [...m];
+        updated[current] = !updated[current];
+        return updated;
+      });
+      if (current < totalQuestions - 1) goTo(current + 1);
+    };
+    guardSkip(current, next);
   };
 
   const saveAndNext = () => {
     // Answers are recorded as soon as an option is clicked; "Save & Next"
     // commits and moves on, as in the CBT interface.
-    if (current < totalQuestions - 1) visit(current + 1);
+    guardSkip(current, () => {
+      if (current < totalQuestions - 1) goTo(current + 1);
+    });
+  };
+
+  const requestSubmit = () => {
+    if (hasSpecificRequired && unansweredRequired > 0) setSubmitWarnOpen(true);
+    else setConfirmOpen(true);
   };
 
   const paletteState = (idx: number): PaletteState => {
@@ -718,7 +767,8 @@ function ExamContent() {
         <Lobby
           exam={exam}
           questionCount={ordered.length}
-          requiredCount={requiredCount}
+          requiredCount={hasSpecificRequired ? requiredIndexSet.size : requiredCount}
+          requiredQuestionIds={requiredIds}
           name={name}
           setName={setName}
           agreed={agreed}
@@ -738,6 +788,39 @@ function ExamContent() {
         onConfirm={() => {
           setJoinConfirmOpen(false);
           void join();
+        }}
+      />
+
+      <ConfirmDialog
+        open={skipWarn !== null}
+        title="Compulsory question"
+        description={
+          skipWarn
+            ? `Question ${skipWarn.index + 1} is compulsory. If you leave it unanswered, ${runtime[skipWarn.index]?.negative ?? 0} negative marks will be deducted when you submit.`
+            : ""
+        }
+        confirmLabel="Leave anyway"
+        cancelLabel="Answer it"
+        danger
+        onCancel={() => setSkipWarn(null)}
+        onConfirm={() => {
+          const next = skipWarn?.next;
+          setSkipWarn(null);
+          next?.();
+        }}
+      />
+
+      <ConfirmDialog
+        open={submitWarnOpen}
+        title="Compulsory questions unanswered"
+        description={`You have ${unansweredRequired} compulsory question${unansweredRequired === 1 ? "" : "s"} unanswered. They will be treated as wrong and negative marks will be deducted.`}
+        confirmLabel="Submit anyway"
+        cancelLabel="Go back"
+        danger
+        onCancel={() => setSubmitWarnOpen(false)}
+        onConfirm={() => {
+          setSubmitWarnOpen(false);
+          setConfirmOpen(true);
         }}
       />
 
@@ -808,7 +891,7 @@ function ExamContent() {
                   Marking: +{currentQuestion.marks}
                   {currentQuestion.negative > 0 ? ` / \u2212${currentQuestion.negative}` : ""}
                   &nbsp;·&nbsp; MCQ (single correct)
-                  {bestNRule && ` · ${requiredCount} questions required`}
+                  {hasRules && ` · ${hasSpecificRequired ? requiredIndexSet.size : requiredCount} required questions`}
                 </span>
               </nav>
 
@@ -833,9 +916,18 @@ function ExamContent() {
                         : `You have attempted all ${requiredCount} required questions. Further answers are locked — review or clear your answers, then submit when ready.`}
                     </div>
                   )}
+                  {hasSpecificRequired && (
+                    <div className="cbt-limit-banner" role="status">
+                      Compulsory questions: {requiredAnswered} of {requiredIndexSet.size} answered.
+                      Unanswered ones are treated as wrong and carry negative marks.
+                    </div>
+                  )}
                   <div className="cbt-qhead">
                     <div className="cbt-qno">
                       Question No. {current + 1}
+                      {hasSpecificRequired && requiredIndexSet.has(current) && (
+                        <span className="cbt-flag" title="Compulsory question">Required</span>
+                      )}
                       {marked[current] && (
                         <span className="cbt-flag" title="Marked for review">&#9873; Marked for Review</span>
                       )}
@@ -1014,7 +1106,7 @@ function ExamContent() {
                           <button
                             type="button"
                             key={i}
-                            className={`cbt-pb ${st}${isCurrent ? " cur" : ""}${locked ? " locked" : ""}`}
+                            className={`cbt-pb ${st}${isCurrent ? " cur" : ""}${locked ? " locked" : ""}${hasSpecificRequired && requiredIndexSet.has(i) ? " req" : ""}`}
                             onClick={() => {
                               visit(i);
                               setShowMobilePalette(false);
@@ -1050,7 +1142,7 @@ function ExamContent() {
                     <button
                       type="button"
                       className="cbt-btn cbt-submit cbt-side-btn"
-                      onClick={() => setConfirmOpen(true)}
+                      onClick={requestSubmit}
                     >
                       Submit
                     </button>
@@ -1093,7 +1185,7 @@ function ExamContent() {
                 <button
                   type="button"
                   className="mid cbt-submit-mobile"
-                  onClick={() => setConfirmOpen(true)}
+                  onClick={requestSubmit}
                 >
                   Submit
                 </button>
@@ -1161,11 +1253,23 @@ function ExamContent() {
                   </tr>
                 </tbody>
               </table>
-              {bestNRule && (
+              {hasRules && (
                 <p className="cbt-modal-note">
-                  This test requires {requiredCount} answers. You have answered{" "}
-                  {statusCounts.ans + statusCounts.mkans} of {totalQuestions}. You
-                  can still change or clear an answer before submitting.
+                  {hasSpecificRequired ? (
+                    <>
+                      This test has {requiredIndexSet.size} compulsory questions.
+                      {unansweredRequired > 0
+                        ? ` ${unansweredRequired} are still unanswered and will be treated as wrong, deducting negative marks.`
+                        : " All compulsory questions are answered."}{" "}
+                      You can still change or clear answers before submitting.
+                    </>
+                  ) : (
+                    <>
+                      This test requires {requiredCount} answers. You have answered{" "}
+                      {statusCounts.ans + statusCounts.mkans} of {totalQuestions}. You
+                      can still change or clear an answer before submitting.
+                    </>
+                  )}
                 </p>
               )}
               <p className="cbt-modal-warn">
@@ -1267,7 +1371,16 @@ function ExamContent() {
                   question; an incorrect answer deducts the negative marks
                   shown.
                 </li>
-                {bestNRule && (
+                {hasSpecificRequired && (
+                  <li>
+                    <b>Compulsory questions</b> are marked Required and outlined
+                    in the question palette. You must answer all{" "}
+                    {requiredIndexSet.size} of them. If you try to skip one, you
+                    will be warned; leaving it blank deducts its negative marks.
+                    Other questions are optional and do not affect your score.
+                  </li>
+                )}
+                {!hasSpecificRequired && bestNRule && (
                   <li>
                     You must attempt {requiredCount} questions. Once you have
                     answered {requiredCount}, the remaining questions are locked
@@ -1306,6 +1419,7 @@ function Lobby({
   exam,
   questionCount,
   requiredCount,
+  requiredQuestionIds,
   name,
   setName,
   agreed,
@@ -1317,6 +1431,7 @@ function Lobby({
   exam: Exam;
   questionCount: number;
   requiredCount: number;
+  requiredQuestionIds: string[];
   name: string;
   setName: (v: string) => void;
   agreed: boolean;
@@ -1350,7 +1465,14 @@ function Lobby({
             The test contains <strong>{questionCount}</strong> questions from{" "}
             <strong>{exam.subject}</strong>.
           </li>
-          {requiredCount > 0 && requiredCount < questionCount && (
+          {requiredQuestionIds.length > 0 && requiredCount > 0 && (
+            <li>
+              <strong>{requiredCount}</strong> questions are compulsory (marked
+              Required). You must answer all of them; skipping one warns you and
+              deducts its negative marks. Other questions are optional.
+            </li>
+          )}
+          {requiredQuestionIds.length === 0 && requiredCount > 0 && requiredCount < questionCount && (
             <li>
               You must attempt <strong>{requiredCount}</strong> questions. After
               that, the other questions are locked — you can review, change or
@@ -2214,6 +2336,7 @@ const CSS = `
     box-shadow: 0 0 0 2px #fff;
   }
   .cbt-pb.cur { outline: 3px solid var(--cbt-navy); outline-offset: 1.5px; z-index: 1; }
+  .cbt-pb.req { box-shadow: inset 0 0 0 2px #2fa14e; }
 
   .cbt-sum-mini {
     display: flex;

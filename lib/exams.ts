@@ -28,6 +28,8 @@ export interface Exam {
   duration: string;
   /** How many questions a student must attempt. 0 = no cap. */
   requiredQuestions: number;
+  /** Optional fixed set of compulsory question IDs (empty/legacy = any N). */
+  requiredQuestionIds?: string[];
   createdAt?: unknown;
 }
 
@@ -124,6 +126,9 @@ function fromDoc(d: QueryDocumentSnapshot): Exam {
     avgScore: Number(data.avgScore) || 0,
     duration: asString(data.duration, "—"),
     requiredQuestions: Math.max(0, Math.floor(Number(data.requiredQuestions) || 0)),
+    requiredQuestionIds: Array.isArray(data.requiredQuestionIds)
+      ? data.requiredQuestionIds.filter((id): id is string => typeof id === "string")
+      : [],
     createdAt: data.createdAt,
   };
 }
@@ -163,6 +168,9 @@ export async function addExam(
     avgScore: exam.avgScore,
     duration: exam.duration,
     requiredQuestions: Math.max(0, Math.floor(Number(exam.requiredQuestions) || 0)),
+    requiredQuestionIds: Array.isArray(exam.requiredQuestionIds)
+      ? exam.requiredQuestionIds.filter((id): id is string => typeof id === "string")
+      : [],
     createdAt: serverTimestamp(),
   };
   const ref = await addDoc(collection(db, COLLECTION), data);
