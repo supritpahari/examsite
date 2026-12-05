@@ -1,0 +1,36 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Server-owned live exam sessions. Next.js route handlers use the Firebase
+    // Web SDK without a signed-in browser user, so these must not require
+    // request.auth. The API is the only intended writer.
+    match /exam-sessions/{sessionId} {
+      allow read, write: if true;
+    }
+
+    // Final attempts are written from the same server-side finalisation
+    // transaction, and read by students/admin dashboards.
+    match /attempts/{attemptId} {
+      allow read, write: if true;
+    }
+
+    // Other server-side API collections (payments, visitor stats, logs).
+    match /exam-purchases/{purchaseId} {
+      allow read, write: if true;
+    }
+    match /site-visitors/{visitorId} {
+      allow read, write: if true;
+    }
+    match /logs/{logId} {
+      allow read, write: if true;
+    }
+
+    // Keep the existing behaviour for the rest of the app (exams, questions,
+    // settings, profiles, bundles, coupons, etc.). Reads are public and admin
+    // writes are authenticated client-side by the app itself.
+    match /{document=**} {
+      allow read, write: if true;
+    }
+  }
+}

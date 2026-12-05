@@ -86,7 +86,9 @@ export async function saveAttempt(
   attempt: Omit<Attempt, "id" | "createdAt">
 ): Promise<Attempt> {
   const db = getFirestoreDb();
-  const uid = getAuthInstance().currentUser?.uid ?? null;
+  // Server-side callers pass the uid explicitly (the browser has no auth
+  // instance there). Client callers keep the old behaviour.
+  const uid = attempt.uid ?? getAuthInstance().currentUser?.uid ?? null;
   const data: Record<string, unknown> = {
     examId: attempt.examId,
     examCode: attempt.examCode,

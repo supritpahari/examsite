@@ -6,24 +6,26 @@ import { useSearchParams } from "next/navigation";
 import {
   fetchExamByCode,
   fetchExamQuestionIds,
-  fetchExamQuestionMarks,
   parseTakenOn,
   formatTakenOn,
   toLocalInputValue,
   type Exam,
 } from "@/lib/exams";
-import { fetchQuestions, type Question, type QuestionType } from "@/lib/questions";
 import { onAuthState, getAuthInstance } from "@/lib/firebase/client";
 import { getIdToken, type User } from "firebase/auth";
 import { hasPaidExam } from "@/lib/exam-purchases";
 import PhoneAuth from "../_components/PhoneAuth";
 import { fetchProfile } from "@/lib/profile";
-import { saveAttempt, hasAttemptByUid } from "@/lib/attempts";
+import { hasAttemptByUid } from "@/lib/attempts";
 import {
   normalizeRequiredQuestions,
-  scoreAttempt,
   type ScoringResult,
 } from "@/lib/scoring";
+import type {
+  ClientQuestion,
+  ExamSnapshot,
+  FinishPayload,
+} from "@/lib/exam-sessions";
 import {
   questionNeedsTranslation,
   translateQuestions,
@@ -35,23 +37,8 @@ import FormulaMarks from "../_components/FormulaMarks";
 import ConfirmDialog from "../_components/ConfirmDialog";
 import QuestionImage from "../_components/QuestionImage";
 
-interface RuntimeOption {
-  id: string;
-  text: string;
-  imageUrl?: string;
-}
-
-interface RuntimeQuestion {
-  id: string;
-  prompt: string;
-  type: QuestionType;
-  marks: number;
-  negative: number;
-  chapter?: string;
-  imageUrl?: string;
-  options: RuntimeOption[];
-  correctIndex: number;
-}
+/** Only the question data the browser needs — no answer keys, no clock. */
+type RuntimeQuestion = ClientQuestion;
 
 /** Translated text for one question, keyed by option id. */
 interface TranslatedQuestionText {
@@ -60,43 +47,6 @@ interface TranslatedQuestionText {
 }
 
 type PaletteState = "un" | "no" | "ans" | "mk" | "mkans";
-
-function shuffle<T>(arr: T[]): T[] {
-  const a = [...arr];
-  for (let i = a.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [a[i], a[j]] = [a[j], a[i]];
-  }
-  return a;
-}
-
-function buildRuntime(questions: Question[]): RuntimeQuestion[] {
-  return shuffle(questions).map((q) => {
-    const options = q.options.map((o) => ({ id: o.id, text: o.text, imageUrl: o.imageUrl }));
-    const shuffled = shuffle(options);
-    const correctIndex = shuffled.findIndex((o) => {
-      const original = q.options.find((opt) => opt.id === o.id);
-      return original?.correct === true;
-    });
-    return {
-      id: q.id,
-      prompt: q.prompt,
-      type: q.type,
-      marks: q.marks,
-      negative: q.negative,
-      chapter: q.chapter,
-      imageUrl: q.imageUrl,
-      options: shuffled,
-      correctIndex: correctIndex < 0 ? 0 : correctIndex,
-    };
-  });
-}
-
-function parseMinutes(duration: string): number {
-  const match = duration.match(/\d+/);
-  if (!match) return 60;
-  return Math.max(1, parseInt(match[0], 10));
-}
 
 function formatTime(totalSeconds: number): string {
   const s = Math.max(0, totalSeconds);
@@ -108,6 +58,48 @@ function formatTime(totalSeconds: number): string {
 }
 
 const OPTION_KEYS = ["A", "B", "C", "D", "E", "F", "G", "H"];
+
+/** Marks the one live server-side session for this browser tab. */
+const ACTIVE_ATTEMPT_KEY = "examsite_active_attempt";
+
+interface ActiveAttemptMarker {
+  sessionId: string;
+  code: string;
+}
+
+interface StartedPayload {
+  status: "started";
+  sessionId: string;
+  serverNow: number;
+  endsAt: number;
+  exam: ExamSnapshot;
+  questions: RuntimeQuestion[];
+  name: string;
+  language: TestLanguage;
+}
+
+function readActiveAttempt(): ActiveAttemptMarker | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.sessionStorage.getItem(ACTIVE_ATTEMPT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as ActiveAttemptMarker;
+    return typeof parsed?.sessionId === "string" ? parsed : null;
+  } catch {
+    window.sessionStorage.removeItem(ACTIVE_ATTEMPT_KEY);
+    return null;
+  }
+}
+
+async function authHeaders(): Promise<Record<string, string>> {
+  const user = getAuthInstance().currentUser as User | null;
+  if (!user) throw new Error("Please sign in with your phone.");
+  const token = await getIdToken(user);
+  return {
+    "Content-Type": "application/json",
+    Authorization: `Bearer ${token}`,
+  };
+}
 
 function OpensCountdown({ at }: { at: Date }) {
   const [now, setNow] = useState(() => Date.now());
@@ -172,14 +164,18 @@ function ExamContent() {
   }, [auth]);
 
   const [exam, setExam] = useState<Exam | null>(null);
-  const [ordered, setOrdered] = useState<Question[]>([]);
+  const [questionCount, setQuestionCount] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [paid, setPaid] = useState(false);
   const [paying, setPaying] = useState(false);
   const [payError, setPayError] = useState<string | null>(null);
+  const [joinError, setJoinError] = useState<string | null>(null);
+  const [joining, setJoining] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const [stage, setStage] = useState<"lobby" | "test" | "result">("lobby");
+  const [resumePhase, setResumePhase] = useState<"idle" | "checking" | "done" | "skipped">("idle");
 
   const [name, setName] = useState("");
   const [agreed, setAgreed] = useState(false);
@@ -189,12 +185,17 @@ function ExamContent() {
   const [translateNotice, setTranslateNotice] = useState("");
   const pendingTranslationsRef = useRef<Set<string>>(new Set());
 
-  const [sessionId] = useState<string>(() => {
+  const [deviceId] = useState<string>(() => {
     if (typeof window === "undefined") return "";
     return getDeviceId();
   });
+  const [attemptId, setAttemptId] = useState("");
+  const [endsAt, setEndsAt] = useState(0);
+  /** serverNow - Date.now(), refreshed by heartbeat so a changed system clock can't help. */
+  const clockOffsetRef = useRef(0);
+  const submittingRef = useRef(false);
+  const lastSavedAnswersRef = useRef("");
 
-  const runtimeRef = useRef<RuntimeQuestion[]>([]);
   const [runtime, setRuntime] = useState<RuntimeQuestion[]>([]);
   const totalQuestions = runtime.length;
 
@@ -214,8 +215,61 @@ function ExamContent() {
   const [showMobilePalette, setShowMobilePalette] = useState(false);
   const blurCountRef = useRef(0);
 
+  // A marker in this tab means a test was started. A reload ALWAYS submits
+  // that server-side session (using answers already saved on the server) —
+  // it never re-enters the lobby or restarts the clock.
   useEffect(() => {
-    if (auth !== "in") return; // gate: students must verify their phone first
+    if (auth !== "in") return;
+    let active = true;
+    // Defer phase updates out of the effect body so React doesn't cascade a
+    // synchronous render from here.
+    queueMicrotask(() => {
+      if (!active) return;
+      const marker = readActiveAttempt();
+      if (!marker) {
+        setResumePhase("skipped");
+        return;
+      }
+      setResumePhase("checking");
+      setLoading(true);
+      void (async () => {
+        try {
+          const headers = await authHeaders();
+          const res = await fetch("/api/exam/session/resume", {
+            method: "POST",
+            headers,
+            body: JSON.stringify({ sessionId: marker.sessionId }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!active) return;
+          window.sessionStorage.removeItem(ACTIVE_ATTEMPT_KEY);
+          if (!res.ok || data.status === "not-found") {
+            setResumePhase("skipped");
+            return;
+          }
+          if (marker.code === code) {
+            applyFinished(data as FinishPayload);
+            setResumePhase("done");
+          } else {
+            // Marker belongs to a different exam — it has been submitted, so
+            // just continue loading the exam in the current URL.
+            setResumePhase("skipped");
+          }
+        } catch {
+          if (!active) return;
+          window.sessionStorage.removeItem(ACTIVE_ATTEMPT_KEY);
+          setResumePhase("skipped");
+        }
+      })();
+    });
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [auth, code]);
+
+  useEffect(() => {
+    if (auth !== "in" || resumePhase !== "skipped") return; // wait for resume check
     let active = true;
     (async () => {
       try {
@@ -254,18 +308,8 @@ function ExamContent() {
           return;
         }
         const questionIds = await fetchExamQuestionIds(found.id);
-        const allQuestions = await fetchQuestions();
-        const byId = new Map(allQuestions.map((q) => [q.id, q]));
-        const marksByQid = await fetchExamQuestionMarks(found.id);
-        const ord = questionIds
-          .map((id) => byId.get(id))
-          .filter((q): q is Question => Boolean(q))
-          .map((q) => {
-            const cfg = marksByQid[q.id];
-            return { ...q, marks: cfg?.marks ?? 0, negative: cfg?.negative ?? 0 };
-          });
         if (!active) return;
-        if (ord.length === 0) {
+        if (questionIds.length === 0) {
           setError(
             "This exam has no questions yet. Ask your instructor to add some before you begin."
           );
@@ -286,7 +330,7 @@ function ExamContent() {
             return;
           }
         }
-        setOrdered(ord);
+        setQuestionCount(questionIds.length);
         setExam(found);
         if (found.price > 0) {
           try {
@@ -308,13 +352,11 @@ function ExamContent() {
     return () => {
       active = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [code, auth]);
+  }, [code, auth, resumePhase]);
 
-  const durationMinutes = exam ? parseMinutes(exam.duration) : 60;
   const requiredIds = useMemo(() => exam?.requiredQuestionIds ?? [], [exam]);
-  const requiredCount = normalizeRequiredQuestions(exam?.requiredQuestions, ordered.length);
-  const bestNRule = requiredCount > 0 && requiredCount < ordered.length;
+  const requiredCount = normalizeRequiredQuestions(exam?.requiredQuestions, questionCount);
+  const bestNRule = requiredCount > 0 && requiredCount < questionCount;
   const attemptedCount = answers.filter((a) => a != null).length;
   const requiredIndexSet = useMemo(() => {
     const ids = new Set(requiredIds);
@@ -423,67 +465,145 @@ function ExamContent() {
     }
   };
 
-  const join = async () => {
-    if (!exam || !name.trim() || !agreed || ordered.length === 0) return;
-    if (!sessionId) return;
-    try {
-      const uid = getAuthInstance().currentUser?.uid ?? "";
-      if (uid) {
-        const already = await hasAttemptByUid(exam.id, uid);
-        if (already) {
-          setError(
-            "You already attempted this test. One attempt per candidate."
-          );
-          return;
-        }
-      }
-    } catch {
-      /* offline guards fail open */
-    }
-    // Any number of students may take the same exam at the same time —
-    // there is intentionally no global session lock here. (Per-device and
-    // per-name duplicate-attempt guards above still apply.)
-    // Translation happens lazily, per question, as the student navigates.
-    const rt = buildRuntime(ordered);
-    runtimeRef.current = rt;
-    setRuntime(rt);
-    setAnswers(new Array(rt.length).fill(null));
-    // CBT semantics: the first question is opened immediately, so it counts as
-    // "visited" (red / Not Answered) from the start.
-    setVisited(rt.map((_, i) => i === 0));
-    setMarked(new Array(rt.length).fill(false));
-    setSecondsLeft(durationMinutes * 60);
-    setCurrent(0);
-    setStage("test");
-  };
-
-  const submit = () => {
-    const result = scoreAttempt(runtimeRef.current, answers, exam?.requiredQuestions, requiredIds);
-    setScoring(result);
-    if (exam) {
-      saveAttempt({
-        examId: exam.id,
-        examCode: exam.code,
-        language,
-        studentName: name.trim() || "Anonymous",
-        sessionId,
-        score: result.score,
-        total: result.total,
-        correct: result.correct,
-        wrong: result.wrong,
-        unattempted: result.unattempted,
-        requiredCount: result.required,
-        attemptedCount: result.attempted,
-        excludedCount: result.attempted - result.counted,
-        answers: result.answers,
-        submittedAt: Date.now(),
-      }).catch(() => {
-        /* best-effort persistence */
-      });
-    }
+  function applyFinished(payload: FinishPayload) {
+    window.sessionStorage.removeItem(ACTIVE_ATTEMPT_KEY);
+    setAttemptId(payload.sessionId);
+    setExam(payload.exam);
+    setRuntime(payload.questions);
+    setScoring(payload.scoring);
+    setName(payload.name || name);
+    setLanguage(payload.language || language);
     setStage("result");
+    setLoading(false);
+    setError(null);
+    setJoinError(null);
+    setActionError(null);
     setConfirmOpen(false);
-  };
+    setSubmitWarnOpen(false);
+    setJoinConfirmOpen(false);
+  }
+
+  function applyStarted(payload: StartedPayload) {
+    const questions = payload.questions;
+    window.sessionStorage.setItem(
+      ACTIVE_ATTEMPT_KEY,
+      JSON.stringify({ sessionId: payload.sessionId, code } satisfies ActiveAttemptMarker)
+    );
+    setAttemptId(payload.sessionId);
+    setExam(payload.exam);
+    setRuntime(questions);
+    setAnswers(new Array(questions.length).fill(null));
+    // CBT semantics: the first question opens immediately, so it is "visited".
+    setVisited(questions.map((_, i) => i === 0));
+    setMarked(new Array(questions.length).fill(false));
+    setEndsAt(payload.endsAt);
+    clockOffsetRef.current = payload.serverNow - Date.now();
+    setSecondsLeft(Math.max(0, Math.ceil((payload.endsAt - Date.now()) / 1000)));
+    setCurrent(0);
+    setScoring(null);
+    setActionError(null);
+    setJoinError(null);
+    setStage("test");
+  }
+
+  /** Save the current answer grid to the server. Expiry is decided there. */
+  async function persistAnswers(
+    currentAnswers: (number | null)[]
+  ): Promise<{ ok: boolean; expired: boolean }> {
+    if (!attemptId) return { ok: false, expired: false };
+    try {
+      const headers = await authHeaders();
+      const res = await fetch("/api/exam/session/answers", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ sessionId: attemptId, answers: currentAnswers }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return { ok: false, expired: false };
+      if (data.status === "auto-submitted" || data.status === "submitted") {
+        applyFinished(data as FinishPayload);
+        return { ok: true, expired: true };
+      }
+      if (typeof data.serverNow === "number") {
+        clockOffsetRef.current = data.serverNow - Date.now();
+      }
+      if (typeof data.endsAt === "number") setEndsAt(data.endsAt);
+      return { ok: true, expired: false };
+    } catch {
+      return { ok: false, expired: false };
+    }
+  }
+
+  async function join() {
+    if (!exam || !name.trim() || !agreed || questionCount === 0 || !deviceId || joining) return;
+    setJoinError(null);
+    setJoining(true);
+    try {
+      const headers = await authHeaders();
+      const res = await fetch("/api/exam/session/start", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          code,
+          sessionId: deviceId,
+          name: name.trim(),
+          language,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setJoinError(data.error || "Could not start the test. Please try again.");
+        return;
+      }
+      if (data.status === "started") {
+        applyStarted(data as StartedPayload);
+      } else if (data.status === "submitted" || data.status === "auto-submitted") {
+        applyFinished(data as FinishPayload);
+      }
+    } catch (err) {
+      setJoinError(
+        err instanceof Error ? err.message : "Could not start the test. Check your connection."
+      );
+    } finally {
+      setJoining(false);
+    }
+  }
+
+  async function submit() {
+    if (!attemptId || submittingRef.current) return;
+    submittingRef.current = true;
+    setActionError(null);
+    try {
+      // Flush the last answer changes; the server ignores them after the
+      // deadline and submits with its own last saved snapshot instead.
+      const saved = await persistAnswers(answers);
+      if (saved.expired) return;
+      if (!saved.ok) {
+        setActionError("Could not save your latest answers. Please try submitting again.");
+        return;
+      }
+      const headers = await authHeaders();
+      const res = await fetch("/api/exam/session/submit", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ sessionId: attemptId }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setActionError(data.error || "Could not submit the test. Please try again.");
+        return;
+      }
+      applyFinished(data as FinishPayload);
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : "Could not submit the test. Check your connection."
+      );
+    } finally {
+      submittingRef.current = false;
+      setConfirmOpen(false);
+      setSubmitWarnOpen(false);
+    }
+  }
 
   // Disable right-click / context menu while the test is active
   useEffect(() => {
@@ -504,7 +624,7 @@ function ExamContent() {
     const onBlur = () => {
       blurCountRef.current += 1;
       if (blurCountRef.current >= 2) {
-        submit();
+        void submit();
       } else {
         setFocusWarnOpen(true);
       }
@@ -520,17 +640,71 @@ function ExamContent() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stage]);
 
-  // Timer
+  // Clock is derived from the server's endsAt, never from a local countdown
+  // that could be reset by reloading or changing the device time.
   useEffect(() => {
-    if (stage !== "test") return;
-    if (secondsLeft <= 0) {
-      const t = setTimeout(() => submit(), 0);
-      return () => clearTimeout(t);
-    }
-    const t = setTimeout(() => setSecondsLeft((s) => s - 1), 1000);
-    return () => clearTimeout(t);
+    if (stage !== "test" || !endsAt) return;
+    const tick = () => {
+      const remaining = Math.max(
+        0,
+        Math.ceil((endsAt - (Date.now() + clockOffsetRef.current)) / 1000)
+      );
+      setSecondsLeft(remaining);
+      if (remaining <= 0) void submit();
+    };
+    tick();
+    const id = window.setInterval(tick, 1000);
+    return () => window.clearInterval(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [secondsLeft, stage]);
+  }, [stage, endsAt]);
+
+  // Periodic server-time sync. It corrects a tampered system clock and also
+  // finalises the test if the deadline passed while the tab was in background.
+  useEffect(() => {
+    if (stage !== "test" || !attemptId) return;
+    let active = true;
+    const sync = async () => {
+      try {
+        const headers = await authHeaders();
+        const res = await fetch(
+          `/api/exam/session/heartbeat?sessionId=${encodeURIComponent(attemptId)}`,
+          { headers }
+        );
+        const data = await res.json().catch(() => ({}));
+        if (!active || !res.ok) return;
+        if (data.status === "in_progress") {
+          clockOffsetRef.current = data.serverNow - Date.now();
+          if (typeof data.endsAt === "number") setEndsAt(data.endsAt);
+          return;
+        }
+        if (data.status === "submitted" || data.status === "auto-submitted") {
+          applyFinished(data as FinishPayload);
+        }
+      } catch {
+        /* transient sync failures are harmless — answers still autosave */
+      }
+    };
+    void sync();
+    const id = window.setInterval(() => void sync(), 10_000);
+    return () => {
+      active = false;
+      window.clearInterval(id);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stage, attemptId]);
+
+  // Debounced answer autosave, so a reload submits the work already done.
+  useEffect(() => {
+    if (stage !== "test" || !attemptId) return;
+    const serialized = JSON.stringify(answers);
+    if (serialized === lastSavedAnswersRef.current) return;
+    const id = window.setTimeout(() => {
+      lastSavedAnswersRef.current = serialized;
+      void persistAnswers(answers);
+    }, 400);
+    return () => window.clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [answers, stage, attemptId]);
 
   // Brief highlight when a student tries to answer beyond the N cap.
   useEffect(() => {
@@ -687,10 +861,12 @@ function ExamContent() {
     };
   }, [stage, current, language, runtime, translatedQuestions]);
 
-  if (auth === "loading") {
+  if (auth === "loading" || resumePhase === "checking") {
     return (
       <div className="v2-center">
-        <div className="v2-loading">Loading…</div>
+        <div className="v2-loading">
+          {resumePhase === "checking" ? "Checking your test session…" : "Loading…"}
+        </div>
       </div>
     );
   }
@@ -766,7 +942,9 @@ function ExamContent() {
       {!loading && !error && exam && stage === "lobby" && !(exam.price > 0 && !paid) && (
         <Lobby
           exam={exam}
-          questionCount={ordered.length}
+          questionCount={questionCount}
+          error={joinError}
+          joining={joining}
           requiredCount={hasSpecificRequired ? requiredIndexSet.size : requiredCount}
           requiredQuestionIds={requiredIds}
           name={name}
@@ -782,7 +960,7 @@ function ExamContent() {
       <ConfirmDialog
         open={joinConfirmOpen}
         title="Join the test?"
-        description="Once you join, the clock starts. Questions appear in a randomized order — there's no pausing."
+        description="Once you join, the server starts the clock. Questions are randomized and there's no pausing — refreshing the page will submit your test."
         confirmLabel="Join now"
         onCancel={() => setJoinConfirmOpen(false)}
         onConfirm={() => {
@@ -898,6 +1076,11 @@ function ExamContent() {
               {/* ---------- Main ---------- */}
               <div className="cbt-main">
                 <section className="cbt-qcol">
+                  {actionError && (
+                    <div className="v2-error" style={{ color: "var(--color-danger)", marginBottom: "0.75rem" }}>
+                      {actionError}
+                    </div>
+                  )}
                   {(translatingCurrent || translateNotice) && (
                     <div
                       className={`cbt-translate-status${translateNotice ? " warn" : ""}`}
@@ -1389,9 +1572,9 @@ function ExamContent() {
                   </li>
                 )}
                 <li>
-                  Do not refresh the page or close the tab &mdash; your progress
-                  will be lost. Leaving the test window repeatedly will submit
-                  your test automatically.
+                  Do not refresh the page or close the tab &mdash; refreshing
+                  submits your test automatically with the answers saved so far.
+                  Leaving the test window repeatedly will also submit your test.
                 </li>
                 <li>
                   Click <b>Submit</b> only after attempting all the questions
@@ -1426,6 +1609,8 @@ function Lobby({
   setAgreed,
   language,
   setLanguage,
+  error,
+  joining,
   onJoin,
 }: {
   exam: Exam;
@@ -1438,6 +1623,8 @@ function Lobby({
   setAgreed: (v: boolean) => void;
   language: TestLanguage;
   setLanguage: (v: TestLanguage) => void;
+  error: string | null;
+  joining: boolean;
   onJoin: () => void;
 }) {
   const canJoin = name.trim().length > 0 && agreed;
@@ -1484,7 +1671,10 @@ function Lobby({
             deduct negative marks.
           </li>
           <li>Questions and answer choices are shuffled for every candidate.</li>
-          <li>Do not refresh or close the tab — your progress will be lost.</li>
+          <li>
+            Do not refresh or close the tab — refreshing submits your test
+            automatically with the answers saved so far.
+          </li>
           <li>
             You may navigate freely, jump between questions, and mark any for
             review.
@@ -1528,8 +1718,13 @@ function Lobby({
           </div>
         </div>
 
-        <button className="btn v2-join" disabled={!canJoin} onClick={onJoin}>
-          Join test
+        {error && (
+          <div className="v2-error" style={{ color: "var(--color-danger)", marginBottom: "1rem" }}>
+            {error}
+          </div>
+        )}
+        <button className="btn v2-join" disabled={!canJoin || joining} onClick={onJoin}>
+          {joining ? "Starting test…" : "Join test"}
         </button>
       </div>
     </div>
