@@ -1,4 +1,5 @@
 import type { NextRequest } from "next/server";
+import { getAdminAuth, hasAdminCredentials } from "./firebase/admin";
 
 const FIREBASE_API_KEY =
   process.env.NEXT_PUBLIC_FIREBASE_API_KEY || "AIzaSyCmpBbUxyPr0S5Nx6NnPbJI3vmRRuAiz74";
@@ -21,6 +22,23 @@ export async function verifyStudentToken(
   idToken: string | null
 ): Promise<{ uid: string } | null> {
   if (!idToken) return null;
+
+  // When Admin credentials are available, verify the token with the Admin SDK.
+  // checkRevoked=true rejects banned (disabled) accounts immediately, even on
+  // sessions that were opened before the ban.
+  if (hasAdminCredentials()) {
+    try {
+      const decoded = await getAdminAuth().verifyIdToken(idToken, true);
+      return decoded.firebase?.sign_in_provider === "phone"
+        ? { uid: decoded.uid }
+        : null;
+    } catch {
+      return null;
+    }
+  }
+
+  // Fallback for deployments without Admin credentials: validate the token and
+  // confirm a phone factor via Identity Toolkit's lookup endpoint.
   try {
     const res = await fetch(
       `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(

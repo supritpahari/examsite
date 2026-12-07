@@ -5,13 +5,14 @@ import { Suspense, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { onAuthState } from "@/lib/firebase/client";
-import { formatTakenOn, fetchExamByCode, type Exam } from "@/lib/exams";
+import { formatTakenOn, fetchExamByCode, effectiveExamStatus, type Exam } from "@/lib/exams";
 import { fetchAttemptsByExam, type Attempt } from "@/lib/attempts";
 
 const STATUS_LABEL: Record<string, string> = {
   completed: "Completed",
   scheduled: "Scheduled",
   draft: "Live",
+  stopped: "Stopped",
 };
 
 function AdminExamResults() {
@@ -136,7 +137,7 @@ function AdminExamResults() {
                   <span>·</span>
                   <span>{exam.duration}</span>
                   <span>·</span>
-                  <span>{STATUS_LABEL[exam.status] ?? exam.status}</span>
+                  <span>{STATUS_LABEL[effectiveExamStatus(exam)] ?? exam.status}</span>
                   {exam.requiredQuestions > 0 && (
                     <>
                       <span>·</span>

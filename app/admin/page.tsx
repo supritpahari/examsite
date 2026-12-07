@@ -23,6 +23,7 @@ import {
   setExamQuestions,
   fetchAllExamQuestionLinks,
   todayIsoLocal, formatTakenOn, toIsoLocal, parseTakenOn,
+  effectiveExamStatus,
   type Exam as AdminExam,
 } from "@/lib/exams";
 import {
@@ -41,12 +42,14 @@ import { subscribeToSiteStats } from "@/lib/stats";
 import NoticesPanel from "./notices/panel";
 import FormulaSheetsPage from "./formula-sheets/FormulaSheets";
 import CouponsPanel from "./coupons/CouponsPanel";
+import UsersPanel from "./users/UsersPanel";
 
 const NAV = [
   { key: "notices", label: "Notices" },
   { key: "questions", label: "Questions" },
   { key: "exams", label: "Exams" },
   { key: "students", label: "Students" },
+  { key: "users", label: "Users" },
   { key: "formula-sheets", label: "Formula Sheets" },
   { key: "coupons", label: "Coupons" },
   { key: "information", label: "Information" },
@@ -84,6 +87,15 @@ function NavIcon({ name }: { name: string }) {
     case "students":
       return (
         <svg {...common}><circle cx="9" cy="8" r="3.2" /><path d="M3.5 19a5.5 5.5 0 0 1 11 0" /><path d="M16 5.4a3.2 3.2 0 1 1 0 5.6" /><path d="M17.5 14.2a5.5 5.5 0 0 1 3 4.8" /></svg>
+      );
+    case "users":
+      return (
+        <svg {...common}>
+          <path d="M16 20v-1.5a3.5 3.5 0 0 0-3.5-3.5h-5A3.5 3.5 0 0 0 4 18.5V20" />
+          <circle cx="10" cy="8" r="3.2" />
+          <path d="M16 5.1a3.2 3.2 0 0 1 0 6" />
+          <path d="M19 20v-1.5a3.5 3.5 0 0 0-2.2-3.3" />
+        </svg>
       );
     case "notices":
       return (
@@ -710,13 +722,15 @@ export default function AdminDashboard() {
           <StudentsPanel attemptsMap={attemptsMap} />
         )}
 
+        {active === "users" && <UsersPanel />}
+
         {active === "information" && <InformationPanel siteInfo={siteInfo} onSaved={setSiteInfo} />}
 
         {active === "formula-sheets" && <FormulaSheetsPage />}
 
         {active === "coupons" && <CouponsPanel />}
 
-        {active !== "notices" && active !== "questions" && active !== "settings" && active !== "exams" && active !== "students" && active !== "information" && active !== "formula-sheets" && active !== "coupons" && (
+        {active !== "notices" && active !== "questions" && active !== "settings" && active !== "exams" && active !== "students" && active !== "users" && active !== "information" && active !== "formula-sheets" && active !== "coupons" && (
           <div className="ad-head">
             <h1 className="ad-title">{NAV.find((n) => n.key === active)?.label}</h1>
             <span className="ad-count">coming soon</span>
@@ -1503,7 +1517,20 @@ function ExamsPanel({
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<"all" | AdminExam["status"]>("all");
   const [view, setView] = useState<"list" | "grid">("list");
+  const [now, setNow] = useState(0);
   const [pinned, setPinned] = useState<Set<string>>(new Set());
+  useEffect(() => {
+    let active = true;
+    const tick = () => {
+      if (active) setNow(Date.now());
+    };
+    queueMicrotask(tick);
+    const id = window.setInterval(tick, 60_000);
+    return () => {
+      active = false;
+      window.clearInterval(id);
+    };
+  }, []);
   useEffect(() => {
     try {
       const raw = window.sessionStorage.getItem("examsite.pinned-questions");
@@ -1537,7 +1564,7 @@ function ExamsPanel({
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return exams.filter((exam) => {
-      if (filter !== "all" && exam.status !== filter) return false;
+      if (filter !== "all" && effectiveExamStatus(exam, now) !== filter) return false;
       if (!q) return true;
       return (
         exam.title.toLowerCase().includes(q) ||
@@ -1546,13 +1573,13 @@ function ExamsPanel({
         exam.takenOn.toLowerCase().includes(q)
       );
     });
-  }, [exams, query, filter]);
+  }, [exams, query, filter, now]);
 
   const counts = useMemo(() => {
     const c = { all: exams.length, draft: 0, scheduled: 0, stopped: 0, completed: 0 };
-    for (const e of exams) c[e.status] += 1;
+    for (const e of exams) c[effectiveExamStatus(e, now)] += 1;
     return c;
-  }, [exams]);
+  }, [exams, now]);
 
   const questionsFor = (examId: string): Question[] => {
     const ids = questionMap[examId] ?? [];
@@ -1670,8 +1697,11 @@ function ExamsPanel({
       <div className={`ad-exam-list${view === "grid" ? " grid" : ""}`}>
         {filtered.map((exam) => {
           const taken = parseTakenOn(exam.takenOn);
-          const liveNow = exam.status === "scheduled" && taken !== null && Date.now() >= taken.getTime();
-          const meta = liveNow ? { label: "Live", cls: "tint-mint" } : EXAM_STATUS_META[exam.status] ?? EXAM_STATUS_META.draft;
+          const status = effectiveExamStatus(exam, now);
+          const liveNow = now > 0 && status === "scheduled" && taken !== null && now >= taken.getTime();
+          const meta = liveNow
+            ? { label: "Live", cls: "tint-mint" }
+            : EXAM_STATUS_META[status] ?? EXAM_STATUS_META.draft;
           const qIds = questionMap[exam.id] ?? [];
           const count = qIds.length;
           const summary = attemptsMap[exam.id];

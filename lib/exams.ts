@@ -84,6 +84,22 @@ export function parseTakenOn(value: string): Date | null {
   return Number.isNaN(t) ? null : new Date(t);
 }
 
+/**
+ * Status shown in admin UI. An exam whose `completesAt` has passed is
+ * effectively completed even if its stored status was never changed from
+ * "scheduled" (or "draft"/live). Stopped and already-completed exams keep
+ * their explicit status.
+ */
+export function effectiveExamStatus(
+  exam: Pick<Exam, "status" | "completesAt">,
+  now = Date.now()
+): ExamStatus {
+  if (exam.status === "stopped" || exam.status === "completed") return exam.status;
+  const completesAt = parseTakenOn(exam.completesAt ?? "");
+  if (completesAt && now > completesAt.getTime()) return "completed";
+  return exam.status;
+}
+
 /** Display format for a stored takenOn value — ISO input becomes "8 Nov 2026, 6:30 pm". */
 export function formatTakenOn(value: string): string {
   if (!value || value === "—") return "—";

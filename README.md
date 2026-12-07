@@ -20,6 +20,23 @@ You can start editing the page by modifying `app/page.tsx`. The page auto-update
 
 This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
 
+## Admin Panel → Users
+
+The **Users** tab lists phone-verified accounts with the name they saved and
+their Firebase Auth phone number. Staff can ban/unban or delete accounts there.
+This needs Firebase Admin credentials on the server (the browser SDK cannot
+manage other users' Auth accounts):
+
+1. In Firebase Console → Project settings → Service accounts, generate a private key.
+2. Set `FIREBASE_SERVICE_ACCOUNT_JSON` to the downloaded JSON as a single line
+   (base64-encoded JSON also works) in your local `.env.local` and in your
+   hosting environment. Never prefix it with `NEXT_PUBLIC_`.
+3. Restart the dev server. Without it, the Users tab shows a setup message.
+
+Banning disables the Auth account, revokes outstanding sessions, and blocks the
+student APIs immediately. Deleting removes the Auth account and its saved
+profile; exam attempts are kept as historical records.
+
 ## Learn More
 
 To learn more about Next.js, take a look at the following resources:

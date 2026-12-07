@@ -38,6 +38,10 @@ function friendlyError(code: string): string {
     case "auth/network-request-failed":
     case "auth/network-unavailable":
       return "Network issue — check your connection and try again.";
+    case "auth/user-disabled":
+      return "This account has been banned. Contact your teacher.";
+    case "auth/user-not-found":
+      return "This account no longer exists. Contact your teacher.";
     case "auth/unauthorized-domain":
       return "This domain isn't authorized for sign-in. Tell your teacher.";
     case "auth/operation-not-allowed":
