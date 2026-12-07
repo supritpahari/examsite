@@ -107,10 +107,80 @@ export async function heartbeatVisitor(visitorId: string): Promise<void> {
   }
 }
 
+export interface DeviceInfo {
+  device: string;
+  browser: string;
+  os: string;
+  screen: string;
+  language: string;
+  timezone: string;
+}
+
+export function collectDeviceInfo(): DeviceInfo {
+  if (typeof navigator === "undefined") {
+    return { device: "", browser: "", os: "", screen: "", language: "", timezone: "" };
+  }
+  const ua = navigator.userAgent;
+  const iPad = /Macintosh/.test(ua) && navigator.maxTouchPoints > 1;
+  const device = iPad || /iPad|Tablet/i.test(ua)
+    ? "Tablet"
+    : /Mobi|Android|iPhone/i.test(ua)
+    ? "Mobile"
+    : "Desktop";
+  const browser = /Edg\//.test(ua)
+    ? "Edge"
+    : /OPR\//.test(ua)
+    ? "Opera"
+    : /Chrome\//.test(ua)
+    ? "Chrome"
+    : /Firefox\//.test(ua)
+    ? "Firefox"
+    : /Safari\//.test(ua)
+    ? "Safari"
+    : "Other";
+  const os = /Windows NT/.test(ua)
+    ? "Windows"
+    : /Android/.test(ua)
+    ? "Android"
+    : /iPhone|iPad/.test(ua) || iPad
+    ? "iOS"
+    : /Mac OS X/.test(ua)
+    ? "macOS"
+    : /Linux/.test(ua)
+    ? "Linux"
+    : "Other";
+  return {
+    device,
+    browser,
+    os,
+    screen:
+      typeof window !== "undefined" && window.screen
+        ? `${window.screen.width}×${window.screen.height}`
+        : "",
+    language: navigator.language || "",
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "",
+  };
+}
+
+/** Ask the server to stamp IP + approximate location onto this visitor. */
+export async function reportVisitorNetwork(visitorId: string): Promise<void> {
+  if (!visitorId || typeof window === "undefined") return;
+  try {
+    await fetch("/api/stats/visitor", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ visitorId }),
+    });
+  } catch {
+    /* stats must never break the page */
+  }
+}
+
 export interface VisitorActivityContext {
   page: string;
   signedIn: boolean;
   authLabel: string;
+  device?: DeviceInfo;
 }
 
 /** Record where the visitor is and whether they are signed in. */
@@ -141,6 +211,16 @@ export async function updateVisitorActivity(
         authLabel: context.authLabel,
         // A fresh sign-in cancels a pending sign-out deletion.
         signedOutAt: context.signedIn ? null : data.signedOutAt ?? null,
+        ...(context.device
+          ? {
+              device: context.device.device,
+              browser: context.device.browser,
+              os: context.device.os,
+              screen: context.device.screen,
+              language: context.device.language,
+              clientTimezone: context.device.timezone,
+            }
+          : {}),
         history: history.slice(-MAX_HISTORY),
       },
       { merge: true }
@@ -198,6 +278,18 @@ export interface VisitorRecord {
   authLabel: string;
   page: string;
   signedOutAt: number;
+  device: string;
+  browser: string;
+  os: string;
+  screen: string;
+  language: string;
+  clientTimezone: string;
+  ip: string;
+  city: string;
+  region: string;
+  country: string;
+  isp: string;
+  ipTimezone: string;
   history: { path: string; at: number }[];
   online: boolean;
 }
@@ -212,6 +304,18 @@ function toVisitor(d: QueryDocumentSnapshot): VisitorRecord {
     authLabel: typeof data.authLabel === "string" ? data.authLabel : "",
     page: typeof data.page === "string" ? data.page : "",
     signedOutAt: toMillis(data.signedOutAt),
+    device: typeof data.device === "string" ? data.device : "",
+    browser: typeof data.browser === "string" ? data.browser : "",
+    os: typeof data.os === "string" ? data.os : "",
+    screen: typeof data.screen === "string" ? data.screen : "",
+    language: typeof data.language === "string" ? data.language : "",
+    clientTimezone: typeof data.clientTimezone === "string" ? data.clientTimezone : "",
+    ip: typeof data.ip === "string" ? data.ip : "",
+    city: typeof data.city === "string" ? data.city : "",
+    region: typeof data.region === "string" ? data.region : "",
+    country: typeof data.country === "string" ? data.country : "",
+    isp: typeof data.isp === "string" ? data.isp : "",
+    ipTimezone: typeof data.ipTimezone === "string" ? data.ipTimezone : "",
     history: Array.isArray(data.history)
       ? (data.history as { path: string; at: number }[]).slice(-MAX_HISTORY)
       : [],

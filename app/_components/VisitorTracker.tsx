@@ -3,25 +3,34 @@
  * Included once in the root layout. */
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { usePathname } from "next/navigation";
 import { onAuthState } from "@/lib/firebase/client";
 import {
+  collectDeviceInfo,
   getOrCreateVisitorId,
   markVisitorSignedOut,
   registerVisitor,
+  reportVisitorNetwork,
   startHeartbeat,
   updateVisitorActivity,
 } from "@/lib/stats";
 
 export function VisitorTracker() {
   const pathname = usePathname();
+  const networkReported = useRef(false);
 
   useEffect(() => {
     const visitorId = getOrCreateVisitorId();
     if (!visitorId) return;
     registerVisitor(visitorId);
     const stopHeartbeat = startHeartbeat(visitorId);
+    // IP + location are resolved once per browser, not on every page change.
+    if (!networkReported.current) {
+      networkReported.current = true;
+      void reportVisitorNetwork(visitorId);
+    }
+    const device = collectDeviceInfo();
 
     let wasSignedIn = false;
     const unsubAuth = onAuthState((user) => {
@@ -36,6 +45,7 @@ export function VisitorTracker() {
         authLabel: user
           ? user.phoneNumber || user.email || `uid ${user.uid.slice(0, 8)}`
           : "",
+        device,
       });
     });
 

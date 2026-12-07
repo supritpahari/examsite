@@ -37,6 +37,11 @@ function tracked(text: string): string {
   return text.toUpperCase().split("").join(" ");
 }
 
+function oneLine(doc: jsPDF, text: string, max: number): string {
+  const lines = doc.splitTextToSize(text, max) as string[];
+  return lines.length > 1 ? `${lines[0]}…` : text;
+}
+
 export async function downloadActivityPdf(visitor: VisitorRecord): Promise<void> {
   const doc = new jsPDF({ unit: "mm", format: "a4" });
   doc.addFileToVFS("DejaVuSans.ttf", DEJAVU_SANS_REGULAR_B64);
@@ -74,7 +79,7 @@ export async function downloadActivityPdf(visitor: VisitorRecord): Promise<void>
   // Visitor card
   doc.setFillColor(...PAPER_2);
   doc.setDrawColor(...RULE);
-  doc.roundedRect(M, y, CW, 28, 3, 3, "FD");
+  doc.roundedRect(M, y, CW, 36, 3, 3, "FD");
   doc.setFont(FONT, "bold");
   doc.setFontSize(13);
   doc.setTextColor(...INK);
@@ -92,6 +97,19 @@ export async function downloadActivityPdf(visitor: VisitorRecord): Promise<void>
     M + 6,
     y + 21
   );
+  const setup = [visitor.device, visitor.browser, visitor.os, visitor.screen]
+    .filter(Boolean)
+    .join("   ·   ");
+  if (setup) doc.text(oneLine(doc, setup, CW - 12), M + 6, y + 26);
+  const place = [visitor.city, visitor.region, visitor.country].filter(Boolean).join(", ");
+  if (place) doc.text(oneLine(doc, place, CW - 12), M + 6, y + 31);
+  if (visitor.ip) {
+    doc.text(
+      oneLine(doc, `IP ${visitor.ip}${visitor.isp ? `   ·   ${visitor.isp}` : ""}`, CW - 12),
+      M + 6,
+      y + 35
+    );
+  }
 
   const status = visitor.signedOutAt
     ? "Signed out"
@@ -106,7 +124,7 @@ export async function downloadActivityPdf(visitor: VisitorRecord): Promise<void>
   doc.setTextColor(...PAPER);
   doc.text(status, W - M - 6 - sw + 4, y + 10.2);
   doc.setTextColor(...INK);
-  y += 34;
+  y += 42;
 
   // Activity list
   doc.setFont(FONT, "bold");

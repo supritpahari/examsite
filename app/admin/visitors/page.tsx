@@ -188,6 +188,27 @@ export default function AdminVisitorsPage() {
                             {visitor.authLabel || "Guest"} · last seen {ago(visitor.lastSeen)}
                             {visitor.signedOutAt ? ` · signed out ${ago(visitor.signedOutAt)}` : ""}
                           </div>
+                          <div className="av-context">
+                            {[visitor.device, visitor.browser, visitor.os].filter(Boolean).map((x, i) => (
+                              <span className="av-ctx-chip" key={`${x}-${i}`}>{x}</span>
+                            ))}
+                            {visitor.screen && <span className="av-ctx-chip">{visitor.screen}</span>}
+                            {(visitor.city || visitor.country) && (
+                              <span className="av-ctx-chip place">
+                                {[visitor.city, visitor.region, visitor.country].filter(Boolean).join(", ")}
+                              </span>
+                            )}
+                            {visitor.ip && (
+                              <span className="av-ctx-chip" title={visitor.isp || visitor.ip}>
+                                IP {visitor.ip}{visitor.isp ? ` · ${visitor.isp}` : ""}
+                              </span>
+                            )}
+                            {(visitor.clientTimezone || visitor.ipTimezone) && (
+                              <span className="av-ctx-chip">
+                                TZ {visitor.clientTimezone || visitor.ipTimezone}
+                              </span>
+                            )}
+                          </div>
                           {events.length > 0 && (
                             <div className="av-stack">
                               <span className="av-stack-label">
@@ -288,6 +309,9 @@ const CSS = `
   .av-row { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; padding: 14px 16px; cursor: pointer; }
   .av-row:hover { background: var(--color-paper-2); }
   .av-row:focus-visible { outline: 3px solid var(--color-focus); outline-offset: -3px; }
+  .av-context { display: flex; align-items: center; gap: 0.35rem; flex-wrap: wrap; margin-top: 7px; }
+  .av-ctx-chip { font-family: var(--font-mono); font-size: 0.58rem; color: var(--color-ink-2); background: var(--color-paper-2); border: 1px solid var(--color-rule); border-radius: var(--radius-pill); padding: 0.16rem 0.5rem; max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .av-ctx-chip.place { color: var(--color-accent-2-deep); }
   .av-stack { display: flex; align-items: center; gap: 0.35rem; flex-wrap: wrap; margin-top: 8px; }
   .av-stack-label { font-family: var(--font-mono); font-size: 0.56rem; text-transform: uppercase; letter-spacing: 0.12em; color: var(--color-muted); }
   .av-stack-chip { font-family: var(--font-mono); font-size: 0.6rem; color: var(--color-accent-2-deep); background: var(--color-tint-cyan); border-radius: var(--radius-pill); padding: 0.18rem 0.5rem; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
