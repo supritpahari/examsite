@@ -43,6 +43,7 @@ import NoticesPanel from "./notices/panel";
 import FormulaSheetsPage from "./formula-sheets/FormulaSheets";
 import CouponsPanel from "./coupons/CouponsPanel";
 import UsersPanel from "./users/UsersPanel";
+import { downloadReportCardsZip } from "@/lib/report-card-batch";
 
 const NAV = [
   { key: "notices", label: "Notices" },
@@ -1856,6 +1857,7 @@ function ExamsPanel({
 
                   {activeTab === "attempts" && (
                     <ExamAttempts
+                      exam={exam}
                       attempts={attempts}
                       bankById={bankById}
                       openAttempts={openAttempts}
@@ -2070,16 +2072,64 @@ function InformationPanel({
 }
 
 function ExamAttempts({
+  exam,
   attempts,
   bankById,
   openAttempts,
   setOpenAttempts,
 }: {
+  exam: AdminExam;
   attempts: Attempt[];
   bankById: Map<string, Question>;
   openAttempts: Set<string>;
   setOpenAttempts: (updater: (prev: Set<string>) => Set<string>) => void;
 }) {
+  const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState<string | null>(null);
+
+  const sendReports = async () => {
+    if (sending || attempts.length === 0) return;
+    setSending(true);
+    setSendError(null);
+    try {
+      const rows = attempts.map((a) => {
+        const wrong = new Map<string, number>();
+        for (const ans of a.answers) {
+          if (ans.correct || ans.counted === false) continue;
+          const chapter = bankById.get(ans.questionId)?.chapter?.trim();
+          if (chapter) wrong.set(chapter, (wrong.get(chapter) ?? 0) + 1);
+        }
+        const ranked = [...wrong.entries()].sort((x, y) => y[1] - x[1]);
+        return {
+          name: a.studentName,
+          attempt: {
+            examTitle: exam.title,
+            examCode: exam.code || a.examCode || "",
+            submittedAt: a.submittedAt,
+            score: a.score,
+            total: a.total,
+            correct: a.correct,
+            wrong: a.wrong,
+            unattempted: a.unattempted,
+            weakChapters: ranked.slice(0, 4).map(([chapter]) => chapter),
+          },
+          weakChapters: ranked.slice(0, 8) as [string, number][],
+        };
+      });
+      await downloadReportCardsZip({
+        examTitle: exam.title,
+        examCode: exam.code,
+        rows,
+      });
+    } catch (err) {
+      setSendError(
+        err instanceof Error ? err.message : "Could not create the report cards."
+      );
+    } finally {
+      setSending(false);
+    }
+  };
+
   if (attempts.length === 0) {
     return (
       <div className="ad-attempts">
@@ -2090,7 +2140,20 @@ function ExamAttempts({
   }
   return (
     <div className="ad-attempts">
-      <div className="ad-attempts-head">Attempts · {attempts.length} students</div>
+      <div className="ad-attempts-head">
+        <span>Attempts · {attempts.length} students</span>
+        <button
+          type="button"
+          className="ad-set-btn"
+          onClick={sendReports}
+          disabled={sending}
+        >
+          {sending ? "Creating PDFs…" : "Send report cards"}
+        </button>
+      </div>
+      {sendError && (
+        <div className="ad-users-notice" role="alert">{sendError}</div>
+      )}
       <div className="ad-attempt-list">
         {attempts.map((a) => {
           const open = openAttempts.has(a.id);
