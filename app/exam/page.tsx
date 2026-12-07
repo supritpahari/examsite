@@ -15,7 +15,8 @@ import { onAuthState, getAuthInstance } from "@/lib/firebase/client";
 import { getIdToken, type User } from "firebase/auth";
 import { hasPaidExam } from "@/lib/exam-purchases";
 import PhoneAuth from "../_components/PhoneAuth";
-import { fetchProfile } from "@/lib/profile";
+import { fetchProfile, saveProfileIfMissing } from "@/lib/profile";
+import { NAME_MAX, validateName } from "@/lib/name";
 import { hasAttemptByUid } from "@/lib/attempts";
 import {
   normalizeRequiredQuestions,
@@ -535,7 +536,12 @@ function ExamContent() {
   }
 
   async function join() {
-    if (!exam || !name.trim() || !agreed || questionCount === 0 || !deviceId || joining) return;
+    const checked = validateName(name);
+    if (!checked.ok) {
+      setJoinError(checked.error);
+      return;
+    }
+    if (!exam || !agreed || questionCount === 0 || !deviceId || joining) return;
     setJoinError(null);
     setJoining(true);
     try {
@@ -546,7 +552,7 @@ function ExamContent() {
         body: JSON.stringify({
           code,
           sessionId: deviceId,
-          name: name.trim(),
+          name: checked.value,
           language,
         }),
       });
@@ -557,6 +563,10 @@ function ExamContent() {
       }
       if (data.status === "started") {
         applyStarted(data as StartedPayload);
+        // Adopt the lobby name as the account name only when the account has
+        // none yet — never overwrite a name the student already saved.
+        const uid = getAuthInstance().currentUser?.uid;
+        if (uid) void saveProfileIfMissing(uid, checked.value).catch(() => {});
       } else if (data.status === "submitted" || data.status === "auto-submitted") {
         applyFinished(data as FinishPayload);
       }
@@ -1627,7 +1637,8 @@ function Lobby({
   joining: boolean;
   onJoin: () => void;
 }) {
-  const canJoin = name.trim().length > 0 && agreed;
+  const nameCheck = validateName(name);
+  const canJoin = nameCheck.ok && agreed;
   return (
     <div className="v2-center">
       <div className="v2-lobby-card">
@@ -1697,9 +1708,16 @@ function Lobby({
             className="v2-name"
             placeholder="e.g. Riya Sharma"
             value={name}
+            maxLength={NAME_MAX}
             autoComplete="off"
             onChange={(e) => setName(e.target.value)}
+            aria-invalid={name.trim().length > 0 && !nameCheck.ok}
           />
+          {name.trim().length > 0 && !nameCheck.ok && (
+            <div className="v2-error" style={{ color: "var(--color-danger)", marginTop: "0.4rem" }}>
+              {nameCheck.error}
+            </div>
+          )}
         </div>
 
         <div className="v2-field">

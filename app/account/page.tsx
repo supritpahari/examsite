@@ -11,6 +11,7 @@ import PhoneAuth from "../_components/PhoneAuth";
 import BuildInfo from "../_components/BuildInfo";
 import FormulaMarks from "../_components/FormulaMarks";
 import { fetchProfile, saveProfile } from "@/lib/profile";
+import { NAME_MAX, validateName } from "@/lib/name";
 import { fetchPurchasesByUid, fetchCourseGradesFromApi } from "@/lib/courses";
 import { fetchAttemptsByUid, type Attempt } from "@/lib/attempts";
 import { fetchExams, type Exam } from "@/lib/exams";
@@ -61,8 +62,6 @@ function formatDate(value: unknown): string {
   }
 }
 
-const MAX_NAME = 80;
-
 export default function AccountPage() {
   const router = useRouter();
   const [auth, setAuth] = useState<"loading" | "in" | "out">("loading");
@@ -72,7 +71,8 @@ export default function AccountPage() {
   const [profileName, setProfileName] = useState("");
   const [nameDraft, setNameDraft] = useState("");
   const [saving, setSaving] = useState(false);
-  const [saveNote, setSaveNote] = useState<"ok" | "err" | null>(null);
+  const [saveNote, setSaveNote] = useState<"ok" | null>(null);
+  const [nameError, setNameError] = useState<string | null>(null);
   const [profileLoaded, setProfileLoaded] = useState(false);
 
   const [purchases, setPurchases] = useState<PurchaseRow[] | null>(null);
@@ -170,19 +170,21 @@ export default function AccountPage() {
 
   const onSaveName = async () => {
     if (!user) return;
-    const trimmed = nameDraft.trim().slice(0, MAX_NAME);
-    if (!trimmed) {
-      setSaveNote("err");
+    const checked = validateName(nameDraft);
+    if (!checked.ok) {
+      setNameError(checked.error);
+      setSaveNote(null);
       return;
     }
+    setNameError(null);
     setSaving(true);
     setSaveNote(null);
     try {
-      await saveProfile(user.uid, trimmed);
-      setProfileName(trimmed);
+      await saveProfile(user.uid, checked.value);
+      setProfileName(checked.value);
       setSaveNote("ok");
     } catch {
-      setSaveNote("err");
+      setNameError("Couldn't save your name — try again.");
     } finally {
       setSaving(false);
     }
@@ -331,14 +333,16 @@ export default function AccountPage() {
                   id="profile-name"
                   className="ac-name-input"
                   type="text"
-                  maxLength={MAX_NAME}
+                  maxLength={NAME_MAX}
                   placeholder="e.g. Riya Sharma"
                   value={nameDraft}
                   onChange={(e) => {
                     setNameDraft(e.target.value);
+                    setNameError(null);
                     setSaveNote(null);
                   }}
                   autoComplete="name"
+                  aria-invalid={Boolean(nameError)}
                   aria-describedby="profile-name-note"
                 />
                 <button className="btn btn--soft" onClick={onSaveName} disabled={saving || !profileLoaded}>
@@ -350,9 +354,9 @@ export default function AccountPage() {
                   Saved — this name prefills when you take a test.
                 </p>
               )}
-              {saveNote === "err" && (
+              {nameError && (
                 <p className="ac-note ac-note-err" id="profile-name-note" role="alert">
-                  Couldn&apos;t save — check the name and try again.
+                  {nameError}
                 </p>
               )}
             </section>

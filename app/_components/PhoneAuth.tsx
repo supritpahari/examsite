@@ -13,6 +13,7 @@ import {
 } from "firebase/auth";
 import { getAuthInstance } from "@/lib/firebase/client";
 import { saveProfile, fetchProfile } from "@/lib/profile";
+import { NAME_MAX, validateName } from "@/lib/name";
 import FormulaMarks from "./FormulaMarks";
 import Image from "next/image";
 
@@ -232,9 +233,9 @@ export default function PhoneAuth({
 
   const saveName = async () => {
     setError(null);
-    const trimmed = name.trim();
-    if (!trimmed) {
-      setError("Enter your name.");
+    const checked = validateName(name);
+    if (!checked.ok) {
+      setError(checked.error);
       return;
     }
     const auth = getAuth();
@@ -246,7 +247,7 @@ export default function PhoneAuth({
     }
     setSaving(true);
     try {
-      await saveProfile(uid, trimmed);
+      await saveProfile(uid, checked.value);
       setHasSavedName(true);
       onClose?.();
     } catch {
@@ -392,7 +393,7 @@ export default function PhoneAuth({
                       id="profile-name"
                       type="text"
                       autoComplete="name"
-                      maxLength={80}
+                      maxLength={NAME_MAX}
                       placeholder="e.g. Riya Sharma"
                       value={name}
                       disabled={saving}
@@ -496,7 +497,7 @@ export default function PhoneAuth({
                   id="profile-name"
                   type="text"
                   autoComplete="name"
-                  maxLength={80}
+                  maxLength={NAME_MAX}
                   placeholder="e.g. Riya Sharma"
                   value={name}
                   disabled={saving}

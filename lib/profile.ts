@@ -3,6 +3,7 @@
 
 import { getFirestoreDb } from "./firebase/client";
 import { doc, getDoc, serverTimestamp, setDoc } from "firebase/firestore";
+import { validateName } from "./name";
 
 export interface StudentProfile {
   uid: string;
@@ -11,7 +12,6 @@ export interface StudentProfile {
 }
 
 const COLLECTION = "users";
-const MAX_NAME = 80;
 
 export async function fetchProfile(uid: string): Promise<StudentProfile | null> {
   try {
@@ -30,12 +30,29 @@ export async function fetchProfile(uid: string): Promise<StudentProfile | null> 
 }
 
 export async function saveProfile(uid: string, name: string): Promise<void> {
-  const trimmed = name.trim().slice(0, MAX_NAME);
-  if (!trimmed) throw new Error("Enter your name.");
+  const checked = validateName(name);
+  if (!checked.ok) throw new Error(checked.error);
   const db = getFirestoreDb();
   await setDoc(
     doc(db, COLLECTION, uid),
-    { name: trimmed, updatedAt: serverTimestamp() },
+    { name: checked.value, updatedAt: serverTimestamp() },
     { merge: true }
   );
+}
+
+/**
+ * Adopt the name a student typed in the exam lobby as their account name,
+ * but only when the account has no name saved yet. Best-effort by design: a
+ * failed write must never stop a test from starting.
+ */
+export async function saveProfileIfMissing(
+  uid: string,
+  name: string
+): Promise<boolean> {
+  const existing = await fetchProfile(uid);
+  if (existing?.name?.trim()) return false;
+  const checked = validateName(name);
+  if (!checked.ok) return false;
+  await saveProfile(uid, checked.value);
+  return true;
 }

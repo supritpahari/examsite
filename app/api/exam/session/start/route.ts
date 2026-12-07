@@ -11,6 +11,9 @@ import {
 import { hasAttemptByUid } from "@/lib/attempts";
 import { hasPaidExam } from "@/lib/exam-purchases";
 import { bearerToken, verifyStudentToken } from "@/lib/server-auth";
+import { getAdminDb, hasAdminCredentials } from "@/lib/firebase/admin";
+import { FieldValue } from "firebase-admin/firestore";
+import { validateName } from "@/lib/name";
 
 export const runtime = "nodejs";
 
@@ -39,9 +42,11 @@ export async function POST(req: NextRequest) {
   const name = typeof body.name === "string" ? body.name.trim() : "";
   const language = body.language === "bn" ? "bn" : "en";
 
-  if (!code || !deviceId || !name) {
-    return fail("Missing exam code, device identifier or candidate name.");
+  if (!code || !deviceId) {
+    return fail("Missing exam code or device identifier.");
   }
+  const checkedName = validateName(name);
+  if (!checkedName.ok) return fail(checkedName.error);
 
   try {
     // A session from another tab/device is still running: finalise it now so
@@ -83,9 +88,26 @@ export async function POST(req: NextRequest) {
       paper,
       uid,
       deviceId,
-      studentName: name,
+      studentName: checkedName.value,
       language,
     });
+
+    // First test with no account name? Adopt it. Never overwrite an existing
+    // name, and never let a profile write block the exam clock.
+    if (hasAdminCredentials()) {
+      try {
+        const profileRef = getAdminDb().collection("users").doc(uid);
+        const snap = await profileRef.get();
+        if (!snap.get("name")) {
+          await profileRef.set(
+            { name: checkedName.value, updatedAt: FieldValue.serverTimestamp() },
+            { merge: true }
+          );
+        }
+      } catch (err) {
+        console.error("[POST /api/exam/session/start] profile sync", err);
+      }
+    }
 
     return NextResponse.json({
       status: "started",
