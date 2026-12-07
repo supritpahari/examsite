@@ -110,12 +110,20 @@
 
 /* ---------- stats card ---------- */
 .ad-stats-card {
+  display: block;
+  width: calc(100% - 24px);
   margin: 14px 12px 14px;
   padding: 10px 12px;
   background: var(--color-panel-2);
   border: 1px solid var(--color-panel-rule);
   border-radius: var(--radius-input);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--dur-micro), background var(--dur-micro);
 }
+.ad-stats-card:hover { border-color: var(--color-accent); background: var(--color-panel); }
+.ad-stats-hint { display: block; margin-top: 8px; font-family: var(--font-mono); font-size: 0.55rem; letter-spacing: 0.14em; text-transform: uppercase; color: var(--color-accent); }
 .ad-stats-row {
   display: flex; justify-content: space-between; gap: 8px;
   margin-bottom: 6px;

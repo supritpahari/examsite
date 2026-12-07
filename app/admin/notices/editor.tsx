@@ -74,6 +74,7 @@ export default function NoticeEditor({ publishedBy }: Props) {
   const [imgUploadingFor, setImgUploadingFor] = useState<string | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
+  const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
   const imgInputRef = useRef<HTMLInputElement>(null);
   const imgForBlock = useRef<string | null>(null);
 
@@ -258,7 +259,6 @@ export default function NoticeEditor({ publishedBy }: Props) {
     }
   }
 
-  const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
   async function doRemove() {
     setSaving(true);
     setError("");

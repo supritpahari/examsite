@@ -506,7 +506,13 @@ export default function AdminDashboard() {
           </button>
         ))}
         {stats && (
-          <div className="ad-stats-card">
+          <button
+            type="button"
+            className="ad-stats-card"
+            onClick={() => router.push("/admin/visitors")}
+            title="View live visitors"
+            aria-label="View live visitors"
+          >
             <div className="ad-stats-row">
               <span className="ad-stats-label">Visitors</span>
               <span className="ad-stats-value">{stats.totalVisitors}</span>
@@ -515,7 +521,8 @@ export default function AdminDashboard() {
               <span className="ad-stats-label">Online</span>
               <span className="ad-stats-value">{stats.onlineUsers}</span>
             </div>
-          </div>
+            <span className="ad-stats-hint">View live activity →</span>
+          </button>
         )}
         <button className="ad-signout" onClick={handleSignOut} title="Sign out">
           <span className="ad-nav-icon"><NavIcon name="signout" /></span>

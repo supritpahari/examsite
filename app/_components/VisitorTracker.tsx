@@ -1,18 +1,49 @@
-/* VisitorTracker — client component that registers the current visitor and
- * sends periodic heartbeats so the admin panel can show live stats.
- * Meant to be included once in the root layout. */
+/* VisitorTracker — registers the visitor, sends heartbeats, and records the
+ * current page plus sign-in state so the admin can see live activity.
+ * Included once in the root layout. */
 "use client";
 
 import { useEffect } from "react";
-import { getOrCreateVisitorId, registerVisitor, startHeartbeat } from "@/lib/stats";
+import { usePathname } from "next/navigation";
+import { onAuthState } from "@/lib/firebase/client";
+import {
+  getOrCreateVisitorId,
+  markVisitorSignedOut,
+  registerVisitor,
+  startHeartbeat,
+  updateVisitorActivity,
+} from "@/lib/stats";
 
 export function VisitorTracker() {
+  const pathname = usePathname();
+
   useEffect(() => {
     const visitorId = getOrCreateVisitorId();
+    if (!visitorId) return;
     registerVisitor(visitorId);
-    const stop = startHeartbeat(visitorId);
-    return stop;
-  }, []);
+    const stopHeartbeat = startHeartbeat(visitorId);
+
+    let wasSignedIn = false;
+    const unsubAuth = onAuthState((user) => {
+      const search = typeof window !== "undefined" ? window.location.search : "";
+      if (!user && wasSignedIn) {
+        void markVisitorSignedOut(visitorId);
+      }
+      wasSignedIn = Boolean(user);
+      void updateVisitorActivity(visitorId, {
+        page: `${pathname}${search}`,
+        signedIn: Boolean(user),
+        authLabel: user
+          ? user.phoneNumber || user.email || `uid ${user.uid.slice(0, 8)}`
+          : "",
+      });
+    });
+
+    return () => {
+      stopHeartbeat();
+      unsubAuth();
+    };
+  }, [pathname]);
 
   return null;
 }
