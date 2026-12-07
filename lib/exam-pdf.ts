@@ -582,7 +582,7 @@ function drawShapedItems(
 
 /* ------------------------------------------------------------------ */
 
-async function fetchImageData(
+export async function fetchImageData(
   url: string
 ): Promise<{ dataUrl: string; ratio: number } | null> {
   try {

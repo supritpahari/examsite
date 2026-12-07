@@ -3,6 +3,8 @@
 import { jsPDF } from "jspdf";
 import { DEJAVU_SANS_REGULAR_B64 } from "./fonts/dejavu-sans";
 import { DEJAVU_SANS_BOLD_B64 } from "./fonts/dejavu-sans-bold";
+import { fetchImageData } from "./exam-pdf";
+import type { ReportQuestion } from "./report-questions";
 
 export interface ReportAttempt {
   examTitle: string;
@@ -14,6 +16,7 @@ export interface ReportAttempt {
   wrong: number;
   unattempted: number;
   weakChapters: string[];
+  questions: ReportQuestion[];
 }
 
 export interface ReportCardInfo {
@@ -277,6 +280,105 @@ export async function buildReportCardPdf(info: ReportCardInfo): Promise<jsPDF> {
     }
   }
   y += 3;
+
+  // ---- Questions & answers ----
+  const allQuestions = info.attempts.flatMap((a) => a.questions);
+  if (allQuestions.length > 0) {
+    label("Questions & answers");
+    for (const q of allQuestions) {
+      ensureSpace(22);
+      const statusColor =
+        q.status === "correct" ? MINT : q.status === "wrong" ? DANGER : MUTED;
+      const statusText =
+        q.status === "correct"
+          ? "CORRECT"
+          : q.status === "wrong"
+          ? "WRONG"
+          : q.status === "skipped"
+          ? "SKIPPED"
+          : "NOT COUNTED";
+
+      doc.setFont(FONT, "bold");
+      doc.setFontSize(7);
+      const badgeW = doc.getTextWidth(statusText) + 6;
+      doc.setFillColor(...statusColor);
+      doc.roundedRect(
+        PAGE_W - MARGIN - 4 - badgeW,
+        y - 0.5,
+        badgeW,
+        5,
+        2.5,
+        2.5,
+        "F"
+      );
+      doc.setTextColor(...PAPER);
+      doc.text(statusText, PAGE_W - MARGIN - 4 - badgeW + 3, y + 3);
+      doc.setTextColor(...INK);
+
+      doc.setFont(FONT, "bold");
+      doc.setFontSize(9.5);
+      const marks = q.marks > 0 ? `+${q.marks}` : String(q.marks);
+      const head = `Q${q.number}. ${q.chapter ? `${q.chapter} · ` : ""}${marks} marks`;
+      doc.text(fit(doc, head, CONTENT_W - badgeW - 10, 9.5), MARGIN + 2, y + 3);
+      y += 7;
+
+      paragraph(q.prompt, { indent: 4, size: 9.2, color: INK, gap: 1 });
+
+      for (const url of q.imageUrls) {
+        const img = await fetchImageData(url);
+        if (!img) continue;
+        const iw = Math.min(CONTENT_W - 10, 105);
+        const ih = iw / (img.ratio || 1.6);
+        ensureSpace(ih + 2);
+        try {
+          doc.addImage(img.dataUrl, "AUTO", MARGIN + 4, y, iw, ih);
+          y += ih + 2;
+        } catch {
+          /* unreadable image — skip it */
+        }
+      }
+
+      for (const opt of q.options) {
+        const meta = opt.correct
+          ? "  ✓ correct"
+          : opt.chosen
+          ? "  ← your answer"
+          : "";
+        ensureSpace(5);
+        doc.setFont(FONT, opt.correct || opt.chosen ? "bold" : "normal");
+        doc.setFontSize(8.6);
+        doc.setTextColor(...(opt.correct ? MINT : opt.chosen ? DANGER : INK_2));
+        doc.text(
+          fit(doc, `${opt.key}. ${opt.text}${meta}`, CONTENT_W - 8, 8.6),
+          MARGIN + 4,
+          y
+        );
+        y += 4.6;
+        if (opt.imageUrl) {
+          const img = await fetchImageData(opt.imageUrl);
+          if (img) {
+            const iw = Math.min(CONTENT_W - 12, 60);
+            const ih = iw / (img.ratio || 1.6);
+            ensureSpace(ih + 1);
+            try {
+              doc.addImage(img.dataUrl, "AUTO", MARGIN + 6, y, iw, ih);
+              y += ih + 1;
+            } catch {
+              /* unreadable image — skip it */
+            }
+          }
+        }
+      }
+
+      paragraph(`Correct answer: ${q.correctKey}   ·   You marked: ${q.chosenKey}`, {
+        indent: 4,
+        size: 8.2,
+        color: MUTED,
+        gap: 4,
+      });
+      y += 1;
+    }
+  }
 
   // ---- Concepts card ----
   ensureSpace(18);

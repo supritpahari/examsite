@@ -44,6 +44,7 @@ import FormulaSheetsPage from "./formula-sheets/FormulaSheets";
 import CouponsPanel from "./coupons/CouponsPanel";
 import UsersPanel from "./users/UsersPanel";
 import { downloadReportCardsZip } from "@/lib/report-card-batch";
+import { buildReportQuestions } from "@/lib/report-questions";
 
 const NAV = [
   { key: "notices", label: "Notices" },
@@ -2113,6 +2114,7 @@ function ExamAttempts({
             wrong: a.wrong,
             unattempted: a.unattempted,
             weakChapters: ranked.slice(0, 4).map(([chapter]) => chapter),
+            questions: buildReportQuestions(a, bankById),
           },
           weakChapters: ranked.slice(0, 8) as [string, number][],
         };

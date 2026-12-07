@@ -13,6 +13,7 @@ import {
 import { fetchAttemptsByUid, type Attempt } from "@/lib/attempts";
 import { fetchExams, type Exam } from "@/lib/exams";
 import { fetchQuestions, type Question } from "@/lib/questions";
+import { buildReportQuestions } from "@/lib/report-questions";
 import { geminiConfigured, generateWithGemini } from "@/lib/gemini";
 import {
   shareReportCardPdf,
@@ -294,6 +295,7 @@ export default function UsersPanel() {
             .sort((x, y) => y[1] - x[1])
             .slice(0, 4)
             .map(([chapter]) => chapter),
+          questions: buildReportQuestions(a, questionById),
         };
       }),
     [attempts, exams, questionById]
