@@ -53,7 +53,6 @@ const NAV = [
   { key: "users", label: "Users" },
   { key: "formula-sheets", label: "Formula Sheets" },
   { key: "coupons", label: "Coupons" },
-  { key: "information", label: "Information" },
   { key: "settings", label: "Settings" },
 ];
 
@@ -104,10 +103,6 @@ function NavIcon({ name }: { name: string }) {
           <path d="M18 16v-5a6 6 0 1 0-12 0v5l-2 2h16l-2-2z" />
           <path d="M10 20a2 2 0 0 0 4 0" />
         </svg>
-      );
-    case "information":
-      return (
-        <svg {...common}><circle cx="12" cy="12" r="10" /><line x1="12" y1="16" x2="12" y2="12" /><line x1="12" y1="8" x2="12.01" y2="8" /></svg>
       );
     case "settings":
       return (
@@ -694,10 +689,16 @@ export default function AdminDashboard() {
         {active === "settings" && (
           <>
             <div className="ad-head">
-              <h1 className="ad-title">AI <span className="hl">Settings</span></h1>
-              <span className="ad-count">Gemini</span>
+              <h1 className="ad-title">Site <span className="hl">Settings</span></h1>
+              <span className="ad-count">AI · public details</span>
             </div>
             <SettingsPanel />
+            <div className="ad-settings-section">
+              <h2 className="ad-settings-section-title">
+                Site <span className="hl">Information</span>
+              </h2>
+              <InformationPanel siteInfo={siteInfo} onSaved={setSiteInfo} />
+            </div>
           </>
         )}
 
@@ -725,13 +726,11 @@ export default function AdminDashboard() {
 
         {active === "users" && <UsersPanel />}
 
-        {active === "information" && <InformationPanel siteInfo={siteInfo} onSaved={setSiteInfo} />}
-
         {active === "formula-sheets" && <FormulaSheetsPage />}
 
         {active === "coupons" && <CouponsPanel />}
 
-        {active !== "notices" && active !== "questions" && active !== "settings" && active !== "exams" && active !== "students" && active !== "users" && active !== "information" && active !== "formula-sheets" && active !== "coupons" && (
+        {active !== "notices" && active !== "questions" && active !== "settings" && active !== "exams" && active !== "students" && active !== "users" && active !== "formula-sheets" && active !== "coupons" && (
           <div className="ad-head">
             <h1 className="ad-title">{NAV.find((n) => n.key === active)?.label}</h1>
             <span className="ad-count">coming soon</span>
@@ -2034,11 +2033,6 @@ function InformationPanel({
 
   return (
     <>
-      <div className="ad-head">
-        <h1 className="ad-title">Site <span className="hl">Information</span></h1>
-        <span className="ad-count">public details</span>
-      </div>
-
       <div className="ad-info-card">
         <p className="ad-info-sub">
           These details appear on the public site — footer, contact info, and the page title. Changes save to Firestore immediately.

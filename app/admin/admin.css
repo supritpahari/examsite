@@ -328,6 +328,8 @@
 .ad-qmarks-input input:focus { border-color: var(--color-accent-2); background: var(--color-paper); }
 
 /* ---------- settings / site-info cards ---------- */
+.ad-settings-section { margin-top: 1.75rem; max-width: 720px; }
+.ad-settings-section-title { font-family: var(--font-display); font-weight: 600; font-size: 1.25rem; letter-spacing: -0.025em; margin: 0 0 0.9rem; color: var(--color-ink); }
 .ad-set-card { border: 1px solid var(--color-rule); background: var(--color-paper); border-radius: var(--radius-card); padding: 1.35rem 1.5rem; max-width: 620px; margin-bottom: 1.1rem; }
 .ad-set-card-title { font-family: var(--font-display); font-weight: 600; font-size: 1.25rem; letter-spacing: -0.025em; margin: 0 0 0.3rem; color: var(--color-ink); }
 .ad-set-desc { font-size: 0.86rem; line-height: 1.55; color: var(--color-ink-2); margin: 0 0 1rem; }
