@@ -156,7 +156,8 @@ export default function AdminVisitorsPage() {
               <div className="av-list">
                 {visible.map((visitor) => {
                   const open = expanded.has(visitor.visitorId);
-                  const events = [...visitor.history].reverse();
+                  // History is stored oldest → newest; show it in that order.
+                  const events = visitor.history;
                   const state = visitor.signedOutAt
                     ? "Signed out"
                     : visitor.online
@@ -164,7 +165,20 @@ export default function AdminVisitorsPage() {
                     : "Offline";
                   return (
                     <div className={`av-card${visitor.online ? " live" : ""}`} key={visitor.visitorId}>
-                      <div className="av-row">
+                      <div
+                        className="av-row"
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => toggle(visitor.visitorId)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            toggle(visitor.visitorId);
+                          }
+                        }}
+                        aria-expanded={open}
+                        aria-label={`${visitor.visitorId} activity, ${events.length} events`}
+                      >
                         <div className="av-card-main">
                           <div className="av-id">{visitor.visitorId}</div>
                           <div className="av-page">
@@ -174,15 +188,30 @@ export default function AdminVisitorsPage() {
                             {visitor.authLabel || "Guest"} · last seen {ago(visitor.lastSeen)}
                             {visitor.signedOutAt ? ` · signed out ${ago(visitor.signedOutAt)}` : ""}
                           </div>
+                          {events.length > 0 && (
+                            <div className="av-stack">
+                              <span className="av-stack-label">
+                                {events.length} activit{events.length === 1 ? "y" : "ies"}
+                              </span>
+                              {events.slice(-3).map((event, i) => (
+                                <span className="av-stack-chip" key={`${event.at}-${i}`}>
+                                  {event.path || "/"}
+                                </span>
+                              ))}
+                              {events.length > 3 && (
+                                <span className="av-stack-more">+{events.length - 3} more</span>
+                              )}
+                            </div>
+                          )}
                         </div>
-                        <div className="av-side">
+                        <div className="av-side" onClick={(e) => e.stopPropagation()}>
                           <span className={`av-badge ${state === "Online" ? "on" : state === "Signed out" ? "out" : "off"}`}>{state}</span>
                           <span className={`av-badge ${visitor.signedIn ? "signed" : "guest"}`}>
                             {visitor.signedIn ? "Signed in" : "Guest"}
                           </span>
                           <div className="av-actions">
                             <button type="button" className="av-btn ghost" onClick={() => toggle(visitor.visitorId)}>
-                              {open ? "Hide activity" : "Activity"}
+                              {open ? "Hide activity" : "View in order"}
                             </button>
                             <button
                               type="button"
@@ -197,7 +226,7 @@ export default function AdminVisitorsPage() {
                       </div>
                       {open && (
                         <div className="av-timeline">
-                          <div className="av-mono av-timeline-head">Recent pages · newest first</div>
+                          <div className="av-mono av-timeline-head">Activity history · oldest first</div>
                           {events.length === 0 ? (
                             <div className="av-empty small">No page activity recorded.</div>
                           ) : (
@@ -256,7 +285,13 @@ const CSS = `
   .av-list { display: flex; flex-direction: column; gap: 10px; }
   .av-card { border: 1px solid var(--color-rule); background: var(--color-paper); border-radius: var(--radius-card); overflow: hidden; }
   .av-card.live { border-color: var(--color-mint-deep); }
-  .av-row { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; padding: 14px 16px; }
+  .av-row { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; padding: 14px 16px; cursor: pointer; }
+  .av-row:hover { background: var(--color-paper-2); }
+  .av-row:focus-visible { outline: 3px solid var(--color-focus); outline-offset: -3px; }
+  .av-stack { display: flex; align-items: center; gap: 0.35rem; flex-wrap: wrap; margin-top: 8px; }
+  .av-stack-label { font-family: var(--font-mono); font-size: 0.56rem; text-transform: uppercase; letter-spacing: 0.12em; color: var(--color-muted); }
+  .av-stack-chip { font-family: var(--font-mono); font-size: 0.6rem; color: var(--color-accent-2-deep); background: var(--color-tint-cyan); border-radius: var(--radius-pill); padding: 0.18rem 0.5rem; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .av-stack-more { font-family: var(--font-mono); font-size: 0.56rem; color: var(--color-muted); }
   .av-card-main { min-width: 0; flex: 1 1 320px; }
   .av-id { font-family: var(--font-mono); font-size: 0.8rem; font-weight: 600; color: var(--color-ink); word-break: break-all; }
   .av-page { font-family: var(--font-display); font-size: 1.02rem; font-weight: 600; color: var(--color-accent-2-deep); margin-top: 3px; word-break: break-all; }

@@ -112,13 +112,13 @@ export async function downloadActivityPdf(visitor: VisitorRecord): Promise<void>
   doc.setFont(FONT, "bold");
   doc.setFontSize(7.2);
   doc.setTextColor(...CYAN_DEEP);
-  doc.text(tracked("Pages visited"), M, y);
+  doc.text(tracked("Activity history · oldest first"), M, y);
   y += 3;
   doc.setDrawColor(...RULE);
   doc.line(M, y, W - M, y);
   y += 5;
 
-  const events = [...visitor.history].reverse();
+  const events = visitor.history;
   if (events.length === 0) {
     doc.setFont(FONT, "normal");
     doc.setFontSize(9);
